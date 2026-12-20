@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Mail review and reply",
+    "description": "Browse IMAP folders, filter unread or starred mail and search loaded messages. Request a summary, phishing review or draft reply from your model. Verify recipients, CC and subject before confirming delivery. App passwords stay in DSH credentials."
+  }
+}

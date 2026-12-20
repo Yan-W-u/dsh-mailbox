@@ -1,0 +1,31 @@
+# dsh-mailbox bundle patch.
+#
+# 一条 Host 行同时提供 IMAP 收信、SMTP 发信与 AI 审查的面板接口；
+# Client 半边把入口插进左侧栏 sidebar.panellist，主区域面板注册在 main。
+#
+# 授权码不在这里，也不在任何配置里 —— 它只存进 credentials 记录
+# `dsh-mailbox/account`（面板的「账号设置」写入）。
+- insert:
+    - id: dsh-mailbox
+      name: 'dsh-mailbox'
+      config:
+        # qq | exmail | 163 | 126 | gmail | custom
+        provider: qq
+        address: ''
+        folder: INBOX
+        # 一次取多少封邮件头部
+        listLimit: 25
+        # 整封正文最多抓多少字节，超过就截断
+        bodyMaxBytes: 120000
+        connectTimeoutMs: 25000
+        markSeenOnRead: true
+        quoteOriginal: false
+        signature: ''
+        # 追加到审查提示里的个人口径
+        reviewNote: ''
+        # 留空则跟随会话默认模型
+        aiProvider: ''
+        aiModel: ''
+        aiMaxTokens: 1600
+        aiTimeoutMs: 90000
+        aiTemperature: 0.4

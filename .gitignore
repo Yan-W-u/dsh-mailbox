@@ -1,0 +1,14 @@
+node_modules/
+*.bak*
+*.log
+.env*
+.credentials*
+.dsh/
+.dshhome/
+*.eml
+*.mbox
+*.pem
+*.key
+*.zip
+.DS_Store
+Thumbs.db
