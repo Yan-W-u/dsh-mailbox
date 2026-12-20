@@ -18,7 +18,7 @@
  * 授权码只进 credentials 记录（`dsh-mailbox/account`），不进配置行，也不经任何路由回给前端。
  */
 
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { openMailbox } from './src/imap.js'
 import { sendMessage, probe } from './src/smtp.js'
 import { parseMessage } from './src/mime.js'
@@ -138,7 +138,7 @@ async function listMessages(account, body, connection, selected, folder) {
     ? await connection.list().then(list => list.map(item => item.name), () => null) : undefined
   return {
     folder, folders, exists: selected.exists, recent: selected.recent, unseen,
-    uidValidity: selected.uidValidity, items, nextBeforeUid: more ? items.at(-1)?.uid ?? null : null,
+    uidNext: selected.uidNext, uidValidity: selected.uidValidity, items, nextBeforeUid: more ? items.at(-1)?.uid ?? null : null,
   }
 }
 
@@ -221,25 +221,35 @@ function reply(account, body) {
 }
 
 export function createApi(ctx, config, services = { openMailbox, sendMessage, probe }) {
-  const account = resolveAccount(config)
-  const gate = makeGate()
+  const primary = resolveAccount(config)
+  const accounts = [primary, ...(config?.mailboxes || []).filter(item => /^[a-f0-9-]{36}$/.test(item.id))
+    .map(item => ({ ...resolveAccount(item), id: item.id }))]
+  const settingsGate = makeGate()
+  const sessions = new WeakMap()
+  function session(account) {
+    if (!sessions.has(account)) sessions.set(account, { gate: makeGate(), cached: null })
+    return sessions.get(account)
+  }
   const deliver = makeDeliveryQueue()
   const runtime = { loadedAt: Date.now(), lastListAt: 0, lastSendAt: 0, calls: 0, folders: [] }
-  let cached = null
 
-  async function describe() {
+
+  async function describeAccount(account) {
     const auth = await credential(ctx, account).catch(error => ({ error: error.message }))
     return {
-      providers: PROVIDERS,
-      account: {
-        ...account, key: serverKey(account), hasAuthCode: !!auth.authCode, stored: !!auth.stored,
+      ...account, id: account.id || 'primary', key: serverKey(account), hasAuthCode: !!auth.authCode, stored: !!auth.stored,
         authCodeAddress: auth.address, authCodeSavedAt: auth.savedAt, credentialError: auth.error,
-      },
-      runtime: { ...runtime, route: configuredRoute(ctx, account) || null },
+      route: configuredRoute(ctx, account) || null,
     }
   }
 
-  function checkAccount(body) {
+  async function describe() {
+    const profiles = await Promise.all(accounts.map(describeAccount))
+    return { providers: PROVIDERS, accounts: profiles, account: profiles[0],
+      runtime: { ...runtime, route: profiles[0].route } }
+  }
+
+  function checkAccount(body, account) {
     if (body.accountKey && body.accountKey !== serverKey(account)) {
       throw new Error('当前账号已变更，请重新打开邮件面板')
     }
@@ -257,27 +267,43 @@ export function createApi(ctx, config, services = { openMailbox, sendMessage, pr
 
   async function dispatch(action, body, res) {
     if (action === 'state') return describe()
+    const adding = body.addAccount === true && ['account', 'test'].includes(action)
+    if (!adding && accounts.length > 1 && !body.accountKey) throw new Error('请先选择要操作的邮箱')
+    const account = adding ? { ...resolveAccount({}), id: randomUUID() }
+      : body.accountKey ? accounts.find(item => serverKey(item) === body.accountKey) : primary
+    if (!account) throw new Error('当前账号已变更，请重新打开邮件面板')
+    const state = session(account)
+    const gate = state.gate
     if (['account', 'test', 'clear'].includes(action)) {
-      return gate(async () => {
-        checkAccount(body)
-        if (action === 'test') return configure(ctx, account, body, false, services)
+      return settingsGate(() => gate(async () => {
+        if (!adding) checkAccount(body, account)
+        if (action === 'test') return configure(ctx, account, body, false, services, accounts)
         const result = action === 'account'
-          ? await configure(ctx, account, body, true, services)
-          : await clearCredential(ctx).then(() => ({ cleared: true }))
-        cached = null
-        runtime.folders = []
-        runtime.lastListAt = 0
-        return result
+          ? await configure(ctx, account, body, true, services, accounts)
+          : await clearCredential(ctx, account).then(() => ({ cleared: true }))
+        if (adding) accounts.push(account)
+        state.cached = null
+        return { ...result, accountId: account.id || 'primary' }
+      }))
+    }
+    if (action === 'arrival') {
+      return gate(async () => {
+        checkAccount(body, account)
+        const target = await withCredential(ctx, account)
+        return inFolder(target, 'INBOX', {}, async (connection, selected) => {
+          const newest = selected.uidNext ? Number(selected.uidNext) - 1
+            : selected.exists ? (await connection.fetchHeaders(selected.exists, 1))[0]?.uid : 0
+          return { newest, validity: selected.uidValidity }
+        })
       })
     }
-
-    checkAccount(body)
+    checkAccount(body, account)
     const folder = folderOf(body.folder, account.folder)
     const uid = ['folders', 'list'].includes(action) ? null : uidOf(body.uid)
     if (action === 'send') {
       const mail = reply(account, body)
       const target = await withCredential(ctx, { ...account })
-      checkAccount(body)
+      checkAccount(body, account)
       return deliver(body.requestId, [serverKey(target), folder, body.uidValidity, uid, mail], async () => {
         const result = await services.sendMessage(target, mail, { timeoutMs: target.connectTimeoutMs })
         runtime.lastSendAt = Date.now()
@@ -297,19 +323,18 @@ export function createApi(ctx, config, services = { openMailbox, sendMessage, pr
 
     const result = await gate(async () => {
       if (res.destroyed) throw new Error('请求已取消')
-      checkAccount(body)
+      checkAccount(body, account)
       const target = await withCredential(ctx, account)
       const ai = action === 'review' || action === 'draft'
+      const cached = state.cached
       if (ai && cached && cached.uid === uid && cached.folder === folder &&
           String(body.uidValidity ?? '') === String(cached.uidValidity ?? '')) return cached
       return inFolder(target, folder, body, async (connection, selected) => {
         if (action === 'folders') {
-          runtime.folders = (await connection.list()).map(item => item.name)
-          return { folders: runtime.folders }
+          return { folders: (await connection.list()).map(item => item.name) }
         }
         if (action === 'list') {
           const list = await listMessages(target, body, connection, selected, folder)
-          if (list.folders) runtime.folders = list.folders
           runtime.lastListAt = Date.now()
           return list
         }
@@ -323,8 +348,8 @@ export function createApi(ctx, config, services = { openMailbox, sendMessage, pr
         const expand = action === 'read' && body.expandImages === true
         const options = expand ? { ...target, bodyMaxBytes: 12 * 1024 * 1024 } : target
         const result = await readMessage(options, connection, selected, folder, uid, () => !expand && !ai && !res.destroyed)
-        cached = result.context
-        return ai ? cached : { mail: result.mail }
+        state.cached = result.context
+        return ai ? result.context : { mail: result.mail }
       })
     })
     if (action === 'draft' || action === 'review') {
@@ -341,7 +366,7 @@ export function createApi(ctx, config, services = { openMailbox, sendMessage, pr
     return result
   }
 
-  const actions = new Set(['state', 'account', 'test', 'clear', 'list', 'read', 'folders', 'flag', 'review', 'draft', 'send'])
+  const actions = new Set(['arrival', 'state', 'account', 'test', 'clear', 'list', 'read', 'folders', 'flag', 'review', 'draft', 'send'])
   return async (req, res) => {
     const fail = (status, error) => sendJson(res, status, { ok: false, error })
     if (!originAllowed(req)) return fail(403, '跨源请求被拒绝')

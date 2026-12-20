@@ -7,6 +7,8 @@ export function fixture(overrides = {}) {
     config, connections: [], flags: [], sent: [], prompts: [], writes: 0, reads: 0, closes: 0,
     record: { kind: 'grant', payload: { address: config.address, authCode: 'old-secret' } },
   }
+  const records = new Map()
+  const primary = 'dsh-mailbox/account'
   const editor = {
     async edit(entry, change) {
       if (test.editError) throw Error('failed to save')
@@ -15,12 +17,13 @@ export function fixture(overrides = {}) {
   }
   const ctx = {
     credentials: {
-      readRecord: async () => test.record,
-      modifyRecord: async (_, change) => {
+      readRecord: async key => key === primary ? test.record : records.get(key),
+      modifyRecord: async (key, change) => {
         test.writes++
-        test.record = await change(test.record)
+        if (key === primary) test.record = await change(test.record)
+        else records.set(key, await change(records.get(key)))
       },
-      deleteRecord: async () => { test.record = null },
+      deleteRecord: async key => { if (key === primary) test.record = null; else records.delete(key) },
     },
     get: key => key === 'configEditor' ? editor : undefined,
     fiber: { entry: {} },
@@ -70,7 +73,7 @@ export function fixture(overrides = {}) {
     async openMailbox(account, folder) {
       test.connections.push({ account, folder })
       if (account.authCode === 'bad') throw Error('登录失败')
-      const selected = { exists: messages.length, uidValidity: '42', recent: 0 }
+      const selected = { uidNext: test.nextByAddress?.[account.address] ?? test.uidNext, exists: messages.length, uidValidity: '42', recent: 0 }
       const connection = {
         close() { test.closes++ },
         list: async () => [{ name: 'INBOX' }, { name: '已发送' }],

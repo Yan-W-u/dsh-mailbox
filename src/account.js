@@ -1,7 +1,7 @@
 import { PROVIDERS, presetOf } from './providers.js'
 import { validateAddress } from './smtp.js'
 
-const CRED_KEY = 'dsh-mailbox/account'
+const credentialKey = account => account.id ? 'dsh-mailbox/account-' + account.id : 'dsh-mailbox/account'
 const DEFAULT_TIMEOUT_MS = 25000
 const DEFAULT_LIST_LIMIT = 25
 const DEFAULT_BODY_MAX_BYTES = 120000
@@ -86,7 +86,7 @@ export function folderOf(value, fallback) {
 export async function credential(ctx, account) {
   let record
   try {
-    record = await ctx.credentials.readRecord(CRED_KEY)
+    record = await ctx.credentials.readRecord(credentialKey(account))
   } catch {
     throw new Error('读取授权码失败，请检查 DSH 凭据服务')
   }
@@ -110,8 +110,8 @@ export async function withCredential(ctx, account) {
   return { ...account, authCode: auth.authCode }
 }
 
-export async function clearCredential(ctx) {
-  await ctx.credentials.deleteRecord(CRED_KEY)
+export async function clearCredential(ctx, account) {
+  await ctx.credentials.deleteRecord(credentialKey(account))
 }
 
 function parseSettings(account, body) {
@@ -141,7 +141,7 @@ function parseSettings(account, body) {
   for (const [kind, port] of [['imap', 143], ['smtp', 587]]) {
     if (patch[kind + 'Port'] === port && patch[kind + 'Secure'] === undefined) patch[kind + 'Secure'] = false
   }
-  const next = resolveAccount({ ...account, ...patch })
+  const next = { ...resolveAccount({ ...account, ...patch }), id: account.id }
   requireReady(next)
   for (const field of Object.keys(patch)) {
     if (typeof patch[field] === 'number' && patch[field] !== next[field]) throw new Error(`${field} 超出范围或精度不正确`)
@@ -156,8 +156,11 @@ function parseSettings(account, body) {
 }
 
 // 测试使用当前表单，不落盘。切换账号或接入点时禁止将原授权码发往新地址。
-export async function configure(ctx, account, body, save, services) {
+export async function configure(ctx, account, body, save, services, accounts) {
   const { next, patch } = parseSettings(account, body)
+  if (accounts.some(other => other !== account && other.address.toLowerCase() === next.address.toLowerCase())) {
+    throw new Error('该邮箱已添加，请直接切换账号')
+  }
   const editor = ctx.get('configEditor')
   const entry = ctx.fiber?.entry
   if (save && (!editor || !entry)) throw new Error('缺少配置编辑服务，无法保存')
@@ -181,7 +184,7 @@ export async function configure(ctx, account, body, save, services) {
   }
   let previous
   if (code) {
-    await ctx.credentials.modifyRecord(CRED_KEY, async current => {
+    await ctx.credentials.modifyRecord(credentialKey(account), async current => {
       previous = current
       return { kind: 'grant', payload: {
         authCode: code, address: next.address, serverKey: serverKey(next), savedAt: Date.now(),
@@ -190,13 +193,17 @@ export async function configure(ctx, account, body, save, services) {
   }
   try {
     if (Object.keys(patch).some(key => account[key] !== patch[key])) {
-      await editor.edit(entry, current => ({ ...current, ...patch }))
+      await editor.edit(entry, current => {
+        if (!account.id) return { ...current, ...patch }
+        const mailboxes = (current?.mailboxes || []).filter(item => item.id !== account.id)
+        return { ...current, mailboxes: [...mailboxes, next] }
+      })
     }
   } catch {
     if (code) {
       try {
-        if (previous) await ctx.credentials.modifyRecord(CRED_KEY, async () => previous)
-        else await clearCredential(ctx)
+        if (previous) await ctx.credentials.modifyRecord(credentialKey(account), async () => previous)
+        else await clearCredential(ctx, account)
       } catch {
         throw new Error('保存配置失败，授权码未能恢复，请重新设置账号')
       }

@@ -21,6 +21,7 @@ window.__ModuleLoader__.load({
     /* ------------------------------------------------------------- 文案 */
 
     const zh = {
+      'switcher': '切换邮箱', 'addMailbox': '添加邮箱', 'fresh': '有新邮件', 'offline': '同步失败', 'loginAgain': '需登录',
       'inbox': '收件箱',
       'starred': '星标',
       'unread': '未读',
@@ -155,6 +156,7 @@ window.__ModuleLoader__.load({
     };
 
     const en = {
+      'switcher': 'Switch mailbox', 'addMailbox': 'Add mailbox', 'fresh': 'New mail', 'offline': 'Sync failed', 'loginAgain': 'Sign in',
       'inbox': 'Inbox',
       'starred': 'Starred',
       'unread': 'Unread',
@@ -433,10 +435,41 @@ window.__ModuleLoader__.load({
   .dmb .tools button {padding:6px}
   .dmb .composer {padding:12px}
 }
+.dmb .pick {position:relative;max-width:100%}
+.dmb .account-pick {max-width:min(55%,350px)}
+.dmb .pick .trigger {max-width:100%;padding:5px 9px;gap:9px;border-radius:11px}
+.dmb .account-pick .trigger {background:var(--wash);border:1px solid var(--line);font-weight:550;padding-left:6px}
+.dmb .trigger .avatar {width:25px;height:25px;font-size:12px}
+.dmb .pick .trigger[aria-expanded=true] {background:var(--tint);color:var(--blue);border-color:var(--blue)}
+.dmb .folder .trigger {font-size:16px;font-weight:650}
+.dmb .folder .pick {max-width:calc(100% - 50px)}
+.dmb .popup {position:absolute;top:calc(100% + 7px);left:0;z-index:20;width:min(255px,85cqw);max-height:min(52vh,390px);
+ overflow:auto;padding:6px;border:1px solid var(--line);border-radius:15px;background:var(--paper);box-shadow:0 12px 38px #17294a22,0 2px 6px #17294a0a}
+.dmb .account-pick .popup {width:min(328px,88cqw)}
+.dmb .popup button {width:100%;justify-content:flex-start;text-align:left;padding:10px;gap:10px;min-height:40px;border-radius:10px}
+.dmb .popup .chosen {background:var(--tint);color:var(--blue);font-weight:600}
+.dmb .popup small {display:block;font-weight:400;margin-top:2px}
+.dmb .popup .menu-label {padding:5px 10px 8px;font-size:12px;color:var(--sub)}
+.dmb .popup .add {margin-top:5px;border-top:1px solid var(--line);color:var(--blue);font-weight:600}
+.dmb .dot {display:inline-block;background:#f34253;width:9px;height:9px;flex:none;border-radius:50%;box-shadow:0 0 0 3px #f342531a}
+.dmb .tabs {gap:4px;background:var(--wash);padding:4px;border-radius:11px;margin-bottom:12px}
+.dmb .tabs button {flex:1;min-height:30px;padding:5px 6px;border:0;border-radius:8px;font-weight:500}
+.dmb .tabs button[aria-pressed=true] {background:var(--paper);box-shadow:0 1px 5px #18336018}
+.dmb .search input:not([type=checkbox]) {border-color:var(--line);background:var(--paper);border-radius:11px}
+.dmb .primary {border-radius:10px;box-shadow:0 2px 4px #345ccc21}
+.dmb .outline {border-radius:10px}
+.dmb button:not(:disabled):active {transform:translateY(1px)}
+.dmb .field select,.dmb .grid select {appearance:none;padding-right:32px;background:linear-gradient(45deg,transparent 50%,var(--sub) 50%) calc(100% - 16px) center / 5px 5px no-repeat,linear-gradient(135deg,var(--sub) 50%,transparent 50%) calc(100% - 11px) center / 5px 5px no-repeat,var(--paper)}
+@container mailbox (max-width:550px) {
+ .dmb .brand-title,.dmb .top small[role=status] {display:none}
+ .dmb .account-pick .popup {left:-40px}
+ .dmb .account-pick {max-width:60%}
+}
 @media (prefers-reduced-motion:reduce) {.dmb .spin {animation:none}}
     `;
 
     const paths = {
+      plus: 'M5 12h14M12 5v14', tick: 'M5 12l5 5L20 7',
       mail: 'M3 5h18v14H3z M3 6l9 7 9-7',
       read: 'M3 9l9-6 9 6v11H3z M3 9l9 6 9-6',
       inbox: 'M3 12l3-8h12l3 8v7H3z M3 12h5l2 3h4l2-3h5',
@@ -564,6 +597,44 @@ window.__ModuleLoader__.load({
       };
     }
 
+    function Picker({ label, trigger, options, value, choose, disabled, extra, account = false }) {
+      const [open, setOpen] = useState(false);
+      const root = useRef(null);
+      const control = useRef(null);
+      useEffect(() => {
+        if (!open) return;
+        const outside = e => { if (!root.current?.contains(e.target)) setOpen(false); };
+        document.addEventListener('pointerdown', outside);
+        root.current.querySelector('.chosen')?.focus();
+        return () => document.removeEventListener('pointerdown', outside);
+      }, [open]);
+      function finish(id) {
+        setOpen(false);
+        control.current?.focus();
+        choose(id);
+      }
+      function keys(e) {
+        if (!open) return;
+        e.stopPropagation();
+        if (e.key === 'Escape') { setOpen(false); control.current.focus(); }
+        if (!['ArrowDown', 'ArrowUp'].includes(e.key)) return;
+        e.preventDefault();
+        const nodes = [...root.current.querySelectorAll('.popup button')];
+        nodes[(nodes.indexOf(document.activeElement) + (e.key === 'ArrowUp' ? -1 : 1) + nodes.length) % nodes.length]?.focus();
+      }
+      return h('div', { className: 'pick' + (account ? ' account-pick' : ''), ref: root, onKeyDown: keys,
+        onBlur: e => { if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false); } },
+        h('button', { type: 'button', className: 'trigger', ref: control, disabled,
+          'aria-expanded': open, 'aria-label': label, title: label, onClick: () => setOpen(!open) }, trigger, icon('next', 14)),
+        open && h('div', { className: 'popup' },
+          h('div', { className: 'menu-label' }, label),
+          options.map(row => h('button', { type: 'button', key: row.id, className: value === row.id ? 'chosen' : '',
+            'aria-pressed': value === row.id, onClick: () => finish(row.id) },
+            row.icon, h('span', { className: 'fill clip' }, row.text, row.info && h('small', null, row.info)),
+            row.badge, value === row.id && icon('tick'))),
+          extra && button(extra, () => finish(null), 'add', 'plus')));
+    }
+
     function Settings({ t, state, onClose, onSaved }) {
       const { account, providers } = state;
       const [form, setForm] = useState(() => accountForm(account, providers));
@@ -616,7 +687,7 @@ window.__ModuleLoader__.load({
         setResult(null);
         try {
           const input = action === 'clear' ? {} : { ...form, authCode: auth.trim() };
-          const data = await api(action, { ...input, accountKey: account.key });
+          const data = await api(action, { ...input, addAccount: !!state.adding, accountKey: account.key });
           if (action === 'test') {
             const smtp = data.smtp;
             setResult({
@@ -626,7 +697,7 @@ window.__ModuleLoader__.load({
             });
           } else {
             setAuth('');
-            await onSaved(action);
+            await onSaved(action, data.accountId);
           }
         } catch (error) {
           setResult({ type: 'error', text: error.message });
@@ -1094,8 +1165,8 @@ window.__ModuleLoader__.load({
 
     const initialList = { items: [], unseen: null, exists: 0, nextBeforeUid: null, uidValidity: null };
 
-    function Inbox({ t, account, drafts, setDrafts, sending, setSending }) {
-      const [folder, setFolder] = useState(account.folder);
+    function Inbox({ t, account, initialFolder, acknowledge, drafts, setDrafts, sending, setSending }) {
+      const [folder, setFolder] = useState(initialFolder);
       const [folders, setFolders] = useState([]);
       const [filter, setFilter] = useState('list.all');
       const [query, setQuery] = useState('');
@@ -1126,6 +1197,7 @@ window.__ModuleLoader__.load({
             ...(more ? { beforeUid: list.nextBeforeUid, uidValidity: list.uidValidity } : {}),
           }, controller.signal);
           if (controller.signal.aborted) return;
+          if (!more && folder === 'INBOX' && filter === 'list.all') acknowledge(account, data);
           if (data.folders) setFolders(data.folders);
           if (data.folders === null) setError(t('foldersFailed'));
           const fresh = data.items.map(item => ({ ...item, uidValidity: data.uidValidity }));
@@ -1220,10 +1292,9 @@ window.__ModuleLoader__.load({
         h('aside', { className: 'sidebar' },
           h('div', { className: 'filters' },
             h('div', { className: 'row folder' },
-              icon('inbox', 19),
-              h('select', { value: folder, 'aria-label': t('settings.folder'), disabled: sending,
-                onChange: event => setFolder(event.target.value) },
-                folderNames.map(name => h('option', { key: name, value: name }, name === 'INBOX' ? t('inbox') : name))),
+              h(Picker, { label: t('settings.folder'), value: folder, disabled: sending, choose: setFolder,
+                trigger: h(React.Fragment, null, icon('inbox', 19), h('span', { className: 'clip' }, folder === 'INBOX' ? t('inbox') : folder)),
+                options: folderNames.map(name => ({ id: name, text: name === 'INBOX' ? t('inbox') : name, icon: icon('inbox') })) }),
               h('div', { className: 'fill' }),
               iconButton(t('list.refresh'), () => load(false, true), busy ? 'spin' : 'sync', { disabled: busy || sending })),
             h('div', { className: 'search' }, icon('search'),
@@ -1281,7 +1352,7 @@ window.__ModuleLoader__.load({
               const data = await api('state', undefined, controller.signal);
               if (controller.signal.aborted) return;
               setState(data);
-              if (!data.account.hasAuthCode && reload === 0) setSettings(true);
+              if (!data.accounts.some(item => item.hasAuthCode) && reload === 0) setSettings(true);
               return;
             } catch (err) {
               if (controller.signal.aborted) return;
@@ -1300,22 +1371,82 @@ window.__ModuleLoader__.load({
         return () => clearTimeout(timer);
       }, [feedback]);
 
-      function saved(action) {
+      const [activeId, setActiveId] = useState('primary');
+      const [alerts, setAlerts] = useState({});
+      const cursors = useRef(new Map());
+      const accounts = state?.accounts || [];
+      const account = accounts.find(item => item.id === activeId) || state?.account;
+
+      function acknowledge(profile, data) {
+        const newest = data.uidNext ? Number(data.uidNext) - 1 : data.items[0]?.uid || 0;
+        cursors.current.set(profile.key, { newest, validity: data.uidValidity });
+        setAlerts(old => ({ ...old, [profile.key]: null }));
+      }
+
+      useEffect(() => {
+        if (!state || accounts.length < 2) return;
+        const controller = new AbortController();
+        const { signal } = controller;
+        let timer;
+        async function poll() {
+          for (const profile of accounts) {
+            if (signal.aborted) return;
+            if (!profile.hasAuthCode || profile.key === account.key) continue;
+            const key = profile.key;
+            try {
+              const next = await api('arrival', { accountKey: key }, signal);
+              if (signal.aborted) return;
+              const previous = cursors.current.get(key);
+              if (!previous || previous.validity !== next.validity) cursors.current.set(key, next);
+              const fresh = next.newest > cursors.current.get(key).newest;
+              setAlerts(old => ({ ...old, [key]: fresh ? 'fresh' : null }));
+            } catch {
+              if (!signal.aborted) setAlerts(old => ({ ...old, [key]: old[key] === 'fresh' ? 'fresh' : 'offline' }));
+            }
+          }
+          if (!signal.aborted) timer = setTimeout(poll, 60000);
+        }
+        poll();
+        return () => { clearTimeout(timer); controller.abort(); };
+      }, [state, account?.key]);
+
+      function saved(action, id) {
+        setActiveId(id);
         setSettings(false);
         setFeedback(t(action === 'clear' ? 'settings.cleared' : 'settings.saved'));
-        if (action === 'clear') setDrafts({});
+        if (action === 'clear') {
+          setDrafts(old => { const next = { ...old }; delete next[account.key]; return next; });
+          cursors.current.delete(account.key);
+          setAlerts(old => ({ ...old, [account.key]: null }));
+        }
         setState(null);
         setReload(n => n + 1);
       }
 
-      const account = state?.account;
+      const adding = settings === 'add';
+      const dot = () => h('span', { className: 'dot', role: 'status', 'aria-label': t('fresh'), title: t('fresh') });
+      const fresh = accounts.some(item => alerts[item.key] === 'fresh');
+      function choose(id) {
+        if (!id) { setSettings('add'); return; }
+        setActiveId(id);
+        setFeedback('');
+        if (!accounts.find(item => item.id === id)?.hasAuthCode) setSettings(true);
+      }
       const ready = account?.hasAuthCode && account.address;
       const connect = () => setSettings(true);
       return h('div', { className: 'dmb' },
         h('header', { className: 'row top' },
           h('span', { className: 'brand' }, icon('mail', 21)),
           h('span', { className: 'brand-title' }, t('title')),
-          account?.address && h('span', { className: 'muted address clip', title: account.address }, account.address),
+          account && h(Picker, { account: true, label: t('switcher'), disabled: sending,
+            value: account.id, choose, extra: account.address ? t('addMailbox') : null,
+            trigger: h(React.Fragment, null, avatar(account), h('span', { className: 'clip' }, account.address || t('login')), fresh && dot()),
+            options: accounts.map(item => ({
+              id: item.id, icon: avatar(item), text: item.address || t('login'),
+              info: !item.hasAuthCode ? t('loginAgain') : alerts[item.key] ? t(alerts[item.key])
+                : state.providers.find(p => p.id === item.provider)?.label,
+              badge: alerts[item.key] === 'fresh' && dot(),
+            })) }),
           h('div', { className: 'fill' }),
           feedback && h('small', { role: 'status' }, feedback),
           h('button', { type: 'button', className: 'outline', disabled: sending || !state,
@@ -1324,11 +1455,13 @@ window.__ModuleLoader__.load({
         error ? empty(error, '', 'sync', button(t('retry'), () => setReload(n => n + 1), 'outline'))
           : !state ? empty(t('loading'), '', 'spin')
             : ready ? h(Inbox, {
-              t, key: account.key, account, sending, setSending,
+              t, key: account.key, account, sending, setSending, acknowledge,
+              initialFolder: alerts[account.key] === 'fresh' ? 'INBOX' : account.folder,
               drafts: drafts[account.key] || {},
               setDrafts: change => setDrafts(all => ({ ...all, [account.key]: change(all[account.key] || {}) })),
             }) : empty(t('login'), account.credentialError || t('connectHint'), 'mail', button(t('settings.show'), connect, 'primary')),
-        settings && state && h(Settings, { t, state, onClose: () => setSettings(false), onSaved: saved }));
+        settings && state && h(Settings, { t, state: { ...state, adding,
+          account: adding ? { provider: 'qq' } : account, runtime: { route: adding ? null : account.route } }, onClose: () => setSettings(false), onSaved: saved }));
     }
 
     /* ------------------------------------------------------------- 注册 */
