@@ -88,7 +88,7 @@ test('全目录筛选与 UID 翻页，首屏一次连接同时取目录与邮件
   assert.equal(first.items[0].size, f.messages[0].size)
   assert.equal(first.nextBeforeUid, 18)
   assert.equal(first.unseen, 4)
-  assert.deepEqual(first.folders, ['INBOX', '已发送'])
+  assert.deepEqual(first.folders, ['INBOX', '已发送', '归档', '已删除'])
   assert.equal(f.connections.length, 1)
   const next = await f.request('list', { beforeUid: first.nextBeforeUid })
   assert.deepEqual(next.items.map(item => item.uid), [17, 16])
@@ -201,4 +201,58 @@ test('不同邮箱的凭据、收件箱、新邮件游标和相同 UID 的 AI �
   await f.request('clear', { accountKey: b.key })
   assert.equal((await f.request('list', { accountKey: b.key })).ok, false)
   assert.equal((await f.request('list', { accountKey: a.key })).ok, true)
+})
+
+test('新邮件独立发送并校验附件，拒绝伪造路径', async () => {
+  const f = fixture()
+  const file = { filename: '简报.txt', base64: 'YWJj', type: 'text/plain' }
+  const body = { ...payload, uid: undefined, mode: 'new', attachments: [file] }
+  assert.equal((await f.request('send', { ...body, attachments: [{ ...file, filename: '../secret' }] })).ok, false)
+  assert.equal((await f.request('send', body)).sent, true)
+  assert.deepEqual(f.sent[0].attachments, [file])
+  assert.equal(f.connections.length, 0)
+})
+
+test('下载附件需要有效邮件和文件名，拒绝截断文件', async () => {
+  const f = fixture()
+  const entry = f.messages[0]
+  entry.body = Buffer.from('Content-Type: application/octet-stream; name=a.bin\r\nContent-Transfer-Encoding: base64\r\n\r\nYWJj')
+  entry.size = entry.body.length
+  const args = { ...ref, index: 0, filename: 'a.bin' }
+  assert.equal((await f.request('attachment', args)).base64, 'YWJj')
+  assert.equal((await f.request('attachment', { ...args, filename: 'b' })).ok, false)
+  entry.size++
+  assert.equal((await f.request('attachment', args)).ok, false)
+  assert.equal(f.flags.length, 0)
+})
+
+test('跨页全文搜索和批量操作，支持按目标 UID 反向移动', async () => {
+  const f = fixture()
+  const result = await f.request('list', { query: '邮件正文 11', scope: 'body' })
+  assert.deepEqual(result.items.map(row => row.uid), [11])
+  const batch = { folder:'INBOX', uidValidity:'42', uids:[19,18] }
+  assert.equal((await f.request('batch', { ...batch, change: {seen:true} })).updated, true)
+  assert.equal(f.flags.length, 2)
+  const moved = await f.request('batch', { ...batch, destination: '已删除' })
+  assert.deepEqual(moved.undo.uids, [119,118])
+  await f.request('batch', moved.undo)
+  assert.equal(f.move.destination, 'INBOX')
+  assert.equal(f.move.folder, '已删除')
+  assert.equal((await f.request('batch', { ...batch, uidValidity:'1', destination:'归档' })).ok, false)
+})
+
+test('对话授权默认关闭，授权后仅查看和创建可恢复的待审草稿', async () => {
+  const f = fixture()
+  const { account } = await f.request('state')
+  const body = { accountKey: account.key, ...ref }
+  await assert.rejects(f.handler.invoke('read', body), /未授权/)
+  assert.equal((await f.request('account', {allowAgent:true})).ok, true)
+  await f.handler.invoke('read', body)
+  assert.deepEqual(f.flags, [])
+  assert.throws(() => f.handler.invoke('send', payload))
+  const { id } = await f.handler.invoke('saveDraft', { ...body, subject:'回信', body:'正文' })
+  assert.equal((await f.request('drafts', {})).drafts[0].body, '正文')
+  await f.request('deleteDraft', { id })
+  assert.deepEqual((await f.request('drafts', {})).drafts, [])
+  assert.equal(f.sent.length, 0)
 })

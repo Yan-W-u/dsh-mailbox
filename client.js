@@ -60,7 +60,7 @@ window.__ModuleLoader__.load({
       'edit': '返回编辑',
       'use': '使用这份草稿',
       'suggestion': 'AI 建议草稿',
-      'draftHint': '切换邮件时保留草稿，关闭面板后清空',
+      'draftHint': '草稿自动保存在本机，附件仅限本次会话',
       'hideReply': '收起回复',
       'policy': '点击后将邮件内容交给当前模型处理',
       'high': '风险较高，建议通过其他渠道核实身份后再回复。',
@@ -195,7 +195,7 @@ window.__ModuleLoader__.load({
       'edit': 'Edit',
       'use': 'Use this draft',
       'suggestion': 'Suggested reply',
-      'draftHint': 'Drafts stay until the panel closes',
+      'draftHint': 'Text saved locally. Files stay in this session.',
       'hideReply': 'Collapse reply',
       'policy': 'Sends the message to your selected model',
       'high': 'High risk. Verify the sender through a separate channel before replying.',
@@ -364,7 +364,7 @@ window.__ModuleLoader__.load({
 .dmb .item:hover {background:var(--wash)}
 .dmb .item.selected {background:var(--tint);box-shadow:inset 3px 0 var(--blue)}
 .dmb .open,.dmb .open:hover:not(:disabled) {width:100%;display:flex;align-items:center;justify-content:start;gap:11px;
-  padding:16px 17px 16px 19px;text-align:left;border:0;border-radius:0;background:transparent;color:var(--ink)}
+  padding:16px 17px 16px 26px;text-align:left;border:0;border-radius:0;background:transparent;color:var(--ink)}
 .dmb .open:focus-visible {outline-offset:-2px}
 .dmb .avatar {flex:none;border-radius:50%;height:36px;width:36px;display:grid;place-items:center;font-size:15px;font-weight:600;line-height:1}
 .dmb .sender {display:block;font-size:14px;font-weight:520}
@@ -464,6 +464,43 @@ window.__ModuleLoader__.load({
  .dmb .brand-title,.dmb .top small[role=status] {display:none}
  .dmb .account-pick .popup {left:-40px}
  .dmb .account-pick {max-width:60%}
+}
+.dmb .layout {background:var(--paper);color:var(--ink);position:relative}
+.dmb.theme-dark {--paper:#171d29;--ink:#e6ebf7;--line:#333e50;--wash:#222b3b;--blue:#88adff;--danger:#ff9295;--sub:#a6b3ca;--tint:#253653;color-scheme:dark}
+.dmb.theme-dark .primary {background:#345fc9;color:white}
+.dmb.theme-light {--paper:white;--ink:#182339;--line:#e4e8ef;--wash:#f4f6fa;--blue:#325fd3;--sub:#68748a;--tint:#edf2ff;color-scheme:light}
+.dmb .layout .sidebar {position:relative}
+.dmb .filters>.row:first-child .popup {right:0;left:auto}
+.dmb .sheet {width:460px;overflow:auto;max-height:85vh}
+.dmb button.draft-option {display:grid;text-align:left;justify-content:stretch;gap:3px;border:1px solid var(--line);padding:12px}
+.dmb .item .pick-row {position:absolute;left:8px;top:calc(50% - 8px);width:15px;height:15px;opacity:0}
+.dmb .item:is(:hover,:focus-within) .pick-row,.dmb .pick-row:checked,.dmb .selecting .pick-row {opacity:1}
+.dmb .item:is(:hover,:focus-within,:has(:checked)):after,.dmb .selecting .item:after {display:none}
+.dmb .items .open {padding-left:30px}
+.dmb .items .unread:after {left:11px}
+.dmb .items .item:is(:hover,:focus-within).unread:after,.dmb .selecting .unread:after {display:none}
+.dmb .item .pick-row {left:5px;z-index:1;cursor:pointer}
+.dmb .items summary {padding:8px 16px;font-size:12px;color:var(--sub);background:var(--wash)}
+.dmb .batchbar {padding:4px 12px;background:var(--tint)}
+.dmb .batchbar button {min-height:26px;padding:4px}
+.dmb .skeleton {margin:18px 16px;height:44px;border-radius:8px;background:linear-gradient(100deg,var(--wash) 25%,var(--line),var(--wash) 75%);background-size:200% 100%;animation:dmb-shimmer 1.5s infinite}
+@keyframes dmb-shimmer {to{background-position:-200% 0}}
+.dmb .toast {position:absolute;bottom:12px;left:50%;transform:translateX(-50%);z-index:9;background:var(--paper);border:1px solid var(--line);box-shadow:0 6px 25px #16254121;border-radius:12px;padding:6px 12px;max-width:95%;width:max-content}
+.dmb .divider {position:absolute;right:-4px;top:0;height:100%;width:8px;cursor:col-resize;touch-action:none;z-index:4}
+.dmb .divider:hover {background:var(--blue);opacity:.35}
+.dmb .filters {gap:8px}
+.dmb .filters .tabs {margin-bottom:8px}
+.dmb .filters .scope {width:92px;padding:4px 6px;font-size:12px}
+.dmb .filters .search input:not([type=checkbox]) {padding-right:10px}
+.dmb .filters .row>.search {flex:1}
+@container mailbox (min-width:721px) {
+ .dmb .layout {grid-template-columns:clamp(268px,var(--list-width,31%),calc(100% - 370px)) minmax(0,1fr)}
+}
+@container mailbox (max-width:720px) {
+ .dmb .divider {display:none}
+ .dmb .pick-row {opacity:1!important}
+ .dmb .items .unread:after {top:12px}
+ .dmb .item:after {display:none}
 }
 @media (prefers-reduced-motion:reduce) {.dmb .spin {animation:none}}
     `;
@@ -590,6 +627,7 @@ window.__ModuleLoader__.load({
         bodyMaxBytes: value.bodyMaxBytes || 120000,
         markSeenOnRead: value.markSeenOnRead !== false,
         quoteOriginal: value.quoteOriginal === true,
+        allowAgent: value.allowAgent === true,
         signature: value.signature || '',
         reviewNote: value.reviewNote || '',
         aiProvider: value.aiProvider || '',
@@ -749,6 +787,8 @@ window.__ModuleLoader__.load({
             h('label', { className: 'field' }, t('settings.signature'), h('textarea', {
               value: form.signature, onChange: event => change('signature', event.target.value),
               placeholder: t('settings.signaturePh'), rows: 3, style: { minHeight: 66 }, disabled: !!busy })),
+            checkbox('allowAgent', '允许 DSH 对话搜索、阅读此邮箱并创建草稿'),
+            h('small', null, '开启后，邮件内容可能发送至会话模型。对话工具不能发信或修改邮箱。'),
             checkbox('quoteOriginal', t('settings.quote')),
             form.quoteOriginal && h('small', null, t('quoteNote')))),
         h('div', { className: 'row wrap actions' },
@@ -812,9 +852,18 @@ window.__ModuleLoader__.load({
         ${template.innerHTML}` };
     }
 
+    function download(name, url) {
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = name.replace(/[\\/:*?"<>|\x00-\x1f]/g, '_') || 'attachment';
+      link.click();
+    }
+
     function Photo({ image, t, close }) {
       const dialog = useRef(null);
       const [failed, setFailed] = useState(false);
+      const [zoom, setZoom] = useState(1);
+      const [angle, setAngle] = useState(0);
       useEffect(() => {
         const node = dialog.current;
         node.showModal();
@@ -824,14 +873,37 @@ window.__ModuleLoader__.load({
         style: { width: 'fit-content', maxWidth: '95vw', padding: 14 } },
         h('div', { className: 'spread' }, h('strong', { className: 'clip' }, image.filename || t('detail.inlineImages')),
           iconButton(t('closePanel'), close, 'cross')),
-        failed ? notice(t('broken')) : h('img', { src: image.dataUrl, alt: image.filename || t('viewImage'),
-          style: { maxHeight: '78vh', maxWidth: '88vw', margin: 0 }, onError: () => setFailed(true) }));
+        h('div', { className: 'row wrap' },
+          button('−', () => setZoom(Math.max(.25, zoom - .25)), 'outline'),
+          button(Math.round(zoom * 100) + '%', () => { setZoom(1); setAngle(0); }),
+          button('+', () => setZoom(Math.min(5, zoom + .25)), 'outline'),
+          button('旋转', () => setAngle((angle + 90) % 360), 'outline'),
+          button('另存为', () => download(image.filename || 'image.' + image.dataUrl.split(';')[0].split('/')[1], image.dataUrl), 'primary')),
+        failed ? notice(t('broken')) : h('div', { style: { overflow: 'auto', maxHeight: '72vh', maxWidth: '88vw' } },
+          h('img', { src: image.dataUrl, alt: image.filename || t('viewImage'),
+          style: { maxHeight: '70vh', maxWidth: '85vw', margin: angle % 180 ? '25vmax' : 0,
+              zoom, transform: 'rotate(' + angle + 'deg)' }, onError: () => setFailed(true) })));
     }
 
-    function MailBody({ t, mail, expand, expanded, expanding, expandError }) {
+    function MailBody({ t, account, mail, expand, expanded, expanding, expandError }) {
       const [html, setHtml] = useState(false);
       const [remote, setRemote] = useState(false);
       const [photo, setPhoto] = useState(null);
+      const [getting, setGetting] = useState(null);
+      const [problem, setProblem] = useState('');
+      async function getFile(file, index) {
+        setGetting(index);
+        setProblem('');
+        try {
+          const result = await api('attachment', { accountKey: account.key, folder: mail.folder, uid: mail.uid,
+            uidValidity: mail.uidValidity, index, filename: file.filename });
+          const binary = atob(result.base64);
+          const url = URL.createObjectURL(new Blob([Uint8Array.from(binary, ch => ch.charCodeAt(0))], { type: 'application/octet-stream' }));
+          download(file.filename, url);
+          setTimeout(() => URL.revokeObjectURL(url), 30000);
+        } catch (err) { setProblem(err.message); }
+        finally { setGetting(null); }
+      }
       const preview = React.useMemo(() => mail.html && safePreview(mail, remote, t('broken')), [mail, remote, t]);
       return h('section', { className: 'body' },
         mail.truncated && notice(t(expanded ? 'imageLimit' : 'truncated'), 'warn'),
@@ -850,14 +922,15 @@ window.__ModuleLoader__.load({
               key: index, type: 'button', style: { display: 'block', maxWidth: '100%', cursor: 'zoom-in' },
               title: t('viewImage'), onClick: () => setPhoto(image),
             }, h('img', { src: image.dataUrl, loading: 'lazy', alt: image.filename || t('broken') })))),
+        notice(problem),
         photo && h(Photo, { image: photo, t, close: () => setPhoto(null) }),
         !!mail.attachments.length && h('div', { className: 'row wrap', style: { marginTop: 18 } },
           h('small', null, t('detail.attachments')),
-          mail.attachments.map((file, index) => h(file.dataUrl ? 'button' : 'span', {
+          mail.attachments.map((file, index) => h('button', {
             key: index, className: 'row file', ...(file.dataUrl ? { type: 'button', title: t('viewImage'),
-              onClick: () => setPhoto(file) } : {}) },
+              onClick: () => setPhoto(file) } : { type: 'button', title: '下载附件', disabled: getting != null, onClick: () => getFile(file, index) }) },
             file.dataUrl && h('img', { src: file.dataUrl, alt: '', style: { width: 42, height: 42, margin: 0 } }),
-            icon('file'), h('span', null, file.filename), h('small', null, bytes(file.size))))));
+            icon(getting === index ? 'spin' : 'file'), h('span', null, file.filename + (file.dataUrl ? '' : ' ↓')), h('small', null, bytes(file.size))))));
     }
 
     function Review({ t, review, route, onDraft }) {
@@ -889,9 +962,48 @@ window.__ModuleLoader__.load({
       };
     }
 
-    function Reader({ t, item, account, drafts, setDrafts, onPatch, onFlag, pending, sending, setSending, navigate, close, flagError }) {
-      const key = mailKey(item);
-      const [mail, setMail] = useState(null);
+    function fileData(file) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve({ filename: file.name, type: file.type || 'application/octet-stream',
+          size: file.size, base64: reader.result.split(',')[1] });
+        reader.onerror = () => reject(new Error('文件读取失败'));
+        reader.readAsDataURL(file);
+      });
+    }
+
+    // Serialize pending writes across reader changes.
+    const draftWrites = new Map();
+    function writeDraft(accountKey, id, value, failed) {
+      const key = JSON.stringify([accountKey, id]);
+      const previous = draftWrites.get(key);
+      if (previous && !previous.promise) clearTimeout(previous.timer);
+      const write = { prior: previous?.promise || previous?.prior };
+      write.flush = () => {
+        if (write.promise) return;
+        clearTimeout(write.timer);
+        const { attachments, ...data } = value || {};
+        if (attachments?.length) data.missing = [data.missing, ...attachments.map(f => f.filename)].filter(Boolean).join('、');
+        write.promise = Promise.resolve(write.prior).then(() =>
+          api(value ? 'saveDraft' : 'deleteDraft', { ...data, accountKey, id })
+        ).catch(error => failed(error.message)).finally(() => {
+          if (draftWrites.get(key) === write) draftWrites.delete(key);
+        });
+      };
+      draftWrites.set(key, write);
+      if (!value || value.uncertain) write.flush();
+      else write.timer = setTimeout(write.flush, 500);
+      return write;
+    }
+
+    function Reader({ t, item, account, drafts, setDrafts, onPatch, onFlag, pending, sending, setSending, navigate, close, flagError, compose, contacts, manage }) {
+      const key = item.compose || mailKey(item);
+      const standalone = !!item.compose;
+      const [mail, setMail] = useState(standalone ? { from: {}, replyTo: [], subject: '' } : null);
+      const fileInput = useRef(null);
+      const pendingSave = useRef(null);
+      useEffect(() => () => pendingSave.current?.flush(), []);
+      const [uploading, setUploading] = useState(false);
       const [expansion, setExpansion] = useState({});
       const expansionJob = useRef(null);
       const [error, setError] = useState('');
@@ -911,10 +1023,32 @@ window.__ModuleLoader__.load({
       const lock = useRef(false);
       const ref = { uid: item.uid, folder: item.folder, uidValidity: item.uidValidity, accountKey: account.key };
       const draft = drafts[key] || (mail && blankDraft(mail));
+      const latestDraft = useRef(draft);
+      latestDraft.current = draft;
+      const alive = useRef(true);
+      useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
       const show = draft?.open;
+      const files = draft?.attachments || [];
+      async function attach(input) {
+        if (sending || uploading || !input.length) return;
+        setConfirm(null);
+        setUploading(true);
+        try {
+          const incoming = Array.from(input);
+          if (incoming.length + files.length > 20 || [...incoming, ...files].reduce((n, f) => n + f.size, 0) > 10485760) {
+            throw new Error('最多 20 个附件，合计不超过 10 MiB');
+          }
+          const loaded = await Promise.all(incoming.map(fileData));
+          if (!alive.current || !latestDraft.current?.open) return;
+          update({ attachments: files.concat(loaded) });
+          setNote(null);
+        } catch (err) { setNote({ text: err.message, type: 'error' }); }
+        finally { setUploading(false); }
+      }
       const changedAddress = !!mail?.replyTo[0]?.address && mail.replyTo[0].address.toLowerCase() !== mail.from.address.toLowerCase();
 
       useEffect(() => {
+        if (standalone) return;
         const read = new AbortController();
         setError('');
         api('read', ref, read.signal).then(({ mail: next }) => {
@@ -958,7 +1092,14 @@ window.__ModuleLoader__.load({
       function update(patch) {
         setConfirm(null);
         setDiscard(false);
-        setDrafts(current => ({ ...current, [key]: { ...blankDraft(mail), ...current[key], ...patch } }));
+        const next = { ...latestDraft.current, ...patch };
+        const visibilityOnly = Object.keys(patch).every(field => field === 'open');
+        if (!visibilityOnly) next.updated = Date.now();
+        if (!standalone) Object.assign(next, { replyRef: ref, inReplyTo: mail.messageId, references: mail.references });
+        latestDraft.current = next;
+        setDrafts(current => ({ ...current, [key]: next }));
+        if (visibilityOnly) return;
+        pendingSave.current = writeDraft(account.key, key, next, text => setNote({ text, type: 'error' }));
       }
 
       function focusReply() {
@@ -966,6 +1107,19 @@ window.__ModuleLoader__.load({
           composer.current?.scrollIntoView({ block: 'nearest' });
           textarea.current?.focus({ preventScroll: true });
         });
+      }
+
+      function replyAll() {
+        const primary = draft.to || blankDraft(mail).to;
+        const skip = new Set([account.address, ...primary.split(/[,;，；]/)].map(s => s.trim().toLowerCase()));
+        const cc = [...draft.cc.split(/[,;，；]/), ...mail.to.concat(mail.cc).map(p => p.address)].filter(address => {
+          const k = address.trim().toLowerCase();
+          if (!k || skip.has(k)) return false;
+          skip.add(k);
+          return true;
+        });
+        update({ open: true, to: primary, cc: cc.join(', ') });
+        focusReply();
       }
 
       function openReply() {
@@ -1013,6 +1167,7 @@ window.__ModuleLoader__.load({
       }
 
       function removeDraft() {
+        pendingSave.current = writeDraft(account.key, key, null, text => setNote({ text, type: 'error' }));
         setDrafts(current => { const next = { ...current }; delete next[key]; return next; });
         setSuggestion('');
         setDiscard(false);
@@ -1024,8 +1179,9 @@ window.__ModuleLoader__.load({
         setNote(null);
         setDiscard(false);
         setConfirm({
-          ...ref, requestId: requestId(), to: draft.to.trim(), cc: draft.cc.trim(), subject: draft.subject.trim(),
-          body: draft.body, inReplyTo: mail.messageId, references: mail.references, confirm: true,
+          ...ref, ...(draft.replyRef || {}), mode: draft.mode || (standalone ? 'new' : 'reply'),
+          attachments: files, requestId: requestId(), to: draft.to.trim(), cc: draft.cc.trim(), subject: draft.subject.trim(),
+          body: draft.body, inReplyTo: draft.inReplyTo || mail.messageId, references: draft.references || mail.references, confirm: true,
         });
       }
 
@@ -1038,6 +1194,7 @@ window.__ModuleLoader__.load({
         try {
           const data = await api('send', confirm);
           removeDraft();
+          if (standalone) { close(t('detail.sent') + ' · ' + data.accepted.join(', ')); return; }
           if (data.marked) onPatch(item, { seen: true, answered: true });
           setSent({ type: data.marked ? '' : 'warn', text: data.marked
             ? t('detail.sent') + ' · ' + data.accepted.join(', ') : t(data.marked === null ? 'markPending' : 'markFailed') });
@@ -1056,17 +1213,30 @@ window.__ModuleLoader__.load({
       }
 
       function renderComposer() {
-        return h('section', { className: 'composer', ref: composer },
-          h('div', { className: 'spread' }, h('h3', null, t('reply')),
+        return h('section', { className: 'composer', ref: composer,
+          onDragOver: e => e.preventDefault(), onDrop: e => { e.preventDefault(); attach(e.dataTransfer.files); },
+          onPaste: e => { if (e.clipboardData.files.length) { e.preventDefault(); attach(e.clipboardData.files); } } },
+          h('datalist', { id: 'dmb-contacts' }, contacts.map(address => h('option', { key: address, value: address }))),
+          h('div', { className: 'spread' }, h('h3', null, standalone ? '写邮件' : t('reply')),
             h('div', { className: 'row' },
-              button(t(discard ? 'confirmDiscard' : 'clearDraft'), () => discard ? removeDraft() : setDiscard(true),
-                discard ? 'confirm' : 'muted', null, { disabled: sending || !!ai }),
-              iconButton(t('hideReply'), () => update({ open: false }), 'cross', { disabled: sending || !!ai }))),
+              button(t(discard ? 'confirmDiscard' : 'clearDraft'), () => { if (!discard) return setDiscard(true); removeDraft(); if (standalone) close(); },
+                discard ? 'confirm' : 'muted', null, { disabled: uploading || sending || !!ai }),
+              iconButton(t('hideReply'), () => standalone ? close() : update({ open: false }), 'cross', { disabled: uploading || sending || !!ai }))),
           changedAddress && notice(t('mismatch'), 'warn'),
-          input('to', t('detail.replyTo'), { spellCheck: false }),
-          input('cc', t('cc'), { spellCheck: false }),
+          h('small', null, '发件人 · ' + account.address),
+          input('to', t('detail.replyTo'), { spellCheck: false, list: 'dmb-contacts' }),
+          input('cc', t('cc'), { spellCheck: false, list: 'dmb-contacts' }),
           input('subject', t('detail.subject')),
           h('div', { className: 'row wrap' },
+            h('input', { hidden: true, style: { display: 'none' }, ref: fileInput, type: 'file', multiple: true,
+              onChange: e => { attach(Array.from(e.target.files)); e.target.value = ''; } }),
+            button('添加附件', () => fileInput.current.click(), 'outline', uploading ? 'spin' : 'file', { disabled: sending || uploading }),
+            h('small', null, '拖放文件或粘贴图片 · 合计 10 MiB'),
+            files.map((file, index) => button(file.filename + ' · ' + bytes(file.size) + ' ×',
+              () => update({ attachments: files.filter((_, i) => i !== index) }), 'file clip', null, { key: index, disabled: sending || uploading }))),
+          draft.missing && notice('附件未保存，请重新添加：' + draft.missing, 'warn'),
+          draft.missing && button('确认已核对附件', () => update({ missing: '' }), 'outline'),
+          !standalone && h('div', { className: 'row wrap' },
             h('input', { style: { flex: '1 1 180px' }, placeholder: t('detail.instructionPh'), 'aria-label': t('detail.instruction'),
               value: draft.instruction, onChange: e => update({ instruction: e.target.value }), disabled: sending || !!ai, maxLength: 4000 }),
             button(t(ai === 'draft' ? 'detail.drafting' : 'detail.draft'), () => generate('draft'), 'outline blue',
@@ -1084,10 +1254,12 @@ window.__ModuleLoader__.load({
             value: draft.body, disabled: sending, onChange: e => update({ body: e.target.value }) }),
           h('div', { className: 'spread wrap muted' },
             h('span', null, fmt(t('chars'), { n: draft.body.length }), ' · ', t('draftHint')),
-            !confirm && button(t(sending ? 'detail.sending' : 'detail.send'), arm, 'primary', sending ? 'spin' : 'send',
-              { disabled: sending || !!ai || !draft.body.trim() || !draft.to.trim() || !draft.subject.trim() || draft.uncertain })),
+            !confirm && button(sending ? t('detail.sending') : standalone ? '发送邮件' : t('detail.send'), arm, 'primary', sending ? 'spin' : 'send',
+              { disabled: sending || uploading || !!draft.missing || !!ai || !draft.body.trim() || !draft.to.trim() || !draft.subject.trim() || draft.uncertain })),
           confirm && h('div', { className: 'notice warn', role: 'alert', ref: confirmation },
             h('strong', null, t('check')),
+            h('p', null, '发件人 · ' + account.address),
+            !!files.length && h('p', null, '附件 · ' + files.map(f => f.filename).join('、')),
             h('p', null, t('detail.replyTo') + ' · ' + confirm.to),
             confirm.cc && h('p', null, t('cc') + ' · ' + confirm.cc),
             h('p', null, t('detail.subject') + ' · ' + confirm.subject),
@@ -1097,6 +1269,7 @@ window.__ModuleLoader__.load({
           draft.uncertain ? notice(t('uncertain'), 'warn') : note && notice(note.text, note.type));
       }
 
+      if (standalone) return h('main', { className: 'reader scroll' }, h('div', { className: 'content', style: { width: '100%' } }, renderComposer()));
       return h('main', { className: 'reader' },
         h('div', { className: 'row tools' },
           iconButton(t('back'), close, 'back', { className: 'icon back', disabled: sending }),
@@ -1125,11 +1298,17 @@ window.__ModuleLoader__.load({
             !mail && (error
               ? h('div', null, notice(error), button(t('retry'), () => setAttempt(n => n + 1), 'outline', 'sync'))
               : h('div', { className: 'row muted', role: 'status' }, icon('spin'), t('detail.reading'))),
+            mail && h('div', { className: 'row wrap' },
+              button('回复全部', replyAll, 'outline', 'reply', { disabled: sending || !!ai }),
+              button('转发', () => compose({ mode: 'forward', subject: 'Fwd: ' + mail.subject,
+                body: '\n\n---------- 转发邮件 ----------\n' + mail.from.address + ' · ' + mail.date + '\n' + mail.subject + '\n\n' + mail.body,
+                missing: mail.attachments.map(file => file.filename).join('、') }), 'outline', 'send', { disabled: sending || mail.truncated }),
+              button('管理邮件', () => manage([item]), 'outline', 'settings', { disabled: sending })),
             flagError && notice(flagError),
             !show && note && notice(note.text, note.type),
             !show && changedAddress && notice(t('mismatch'), 'warn'),
             review && h(Review, { t, ...review, onDraft: offer }),
-            mail && h(MailBody, { t, mail, expand, ...expansion }),
+            mail && h(MailBody, { t, account, mail, expand, ...expansion }),
             sent && notice(sent.text, sent.type),
             mail && (show ? renderComposer()
               : h('div', { className: 'row wrap' },
@@ -1137,10 +1316,11 @@ window.__ModuleLoader__.load({
                 draft.body && h('small', null, t('localDraft')))))));
     }
 
-    function MessageRow({ t, item, active, hasDraft, onRead, onFlag, pending, sending }) {
+    function MessageRow({ t, item, active, hasDraft, onRead, onFlag, pending, sending, onContext, checked, onCheck }) {
       const title = item.from?.name || item.from?.address || '?';
       const star = t(item.flagged ? 'unstar' : 'star');
-      return h('div', { className: 'item' + (active ? ' selected' : '') + (!item.seen ? ' unread' : '') },
+      return h('div', { onContextMenu: onContext, className: 'item' + (active ? ' selected' : '') + (!item.seen ? ' unread' : '') },
+        h('input', { type: 'checkbox', className: 'pick-row', checked, disabled: sending, onChange: onCheck, 'aria-label': '选择 ' + item.subject }),
         h('button', {
           type: 'button', className: 'open', onClick: onRead, 'aria-current': active ? 'true' : undefined,
           disabled: sending, title: title + ' · ' + item.subject,
@@ -1163,9 +1343,56 @@ window.__ModuleLoader__.load({
         h('h3', null, title), subtitle && h('small', null, subtitle), action);
     }
 
+    function Sheet({ title, close, busy, children }) {
+      const ref = useRef(null);
+      useEffect(() => {
+        const el = ref.current;
+        el.showModal();
+        return () => el.close();
+      }, []);
+      return h('dialog', { ref, className: 'sheet', onKeyDown: e => e.stopPropagation(),
+        onCancel: e => { e.preventDefault(); if (!busy) close(); } },
+        h('div', { className: 'spread form-head' }, h('h3', null, title),
+          iconButton('关闭', close, 'cross', { disabled: busy })),
+        h('div', { className: 'fields' }, children));
+    }
+
+    function Manage({ rows, folders, special, busy, close, run }) {
+      const [destination, setDestination] = useState('');
+      const folder = rows[0].folder;
+      const possible = folders.filter(f => f !== folder);
+      const trash = special.trash || possible.find(f => /(^|\/)(trash|deleted items|deleted messages|已删除|废纸篓|回收站|垃圾箱)$/i.test(f));
+      const archive = special.archive || possible.find(f => /(^|\/)(archive|archives|归档|存档)$/i.test(f));
+      const action = change => run({ folder, uidValidity: rows[0].uidValidity, uids: rows.map(row => row.uid), ...change });
+      return h(Sheet, { title: '管理邮件 · ' + rows.length + ' 封', close, busy },
+        h('small', { className: 'clip' }, rows[0].subject),
+        h('div', { className: 'row wrap' }, ...[
+          ['标为已读', { seen: true }], ['标为未读', { seen: false }],
+          ['添加星标', { flagged: true }], ['取消星标', { flagged: false }],
+        ].map(([text, change]) => button(text, () => action({ change }), 'outline', null, { disabled: busy }))),
+        h('div', { className: 'row wrap' },
+          button('归档', () => setDestination(archive), 'outline', 'inbox', { disabled: busy || !possible.includes(archive) }),
+          button('移到废纸篓', () => setDestination(trash), 'outline error', 'cross', { disabled: busy || !possible.includes(trash) })),
+        h('label', { className: 'field' }, '移动到',
+          h('select', { value: destination, disabled: busy, onChange: e => setDestination(e.target.value) },
+            h('option', { value: '' }, '选择目标目录'), possible.map(f => h('option', { key: f, value: f }, f)))),
+        h('small', null, '仅移动邮件，不永久删除。未识别归档或废纸篓时，请手动选择目录。'),
+        button(destination ? '确认移至 ' + destination : '确认移动', () => action({ destination }), 'primary', busy && 'spin', { disabled: busy || !destination }));
+    }
+
+    function groupRows(items) {
+      const groups = new Map();
+      for (const item of items) {
+        const parent = item.references?.match(/<[^>]+>/)?.[0] || item.inReplyTo || item.messageId || item.uid;
+        if (!groups.has(parent)) groups.set(parent, []);
+        groups.get(parent).push(item);
+      }
+      return [...groups.values()];
+    }
+
     const initialList = { items: [], unseen: null, exists: 0, nextBeforeUid: null, uidValidity: null };
 
-    function Inbox({ t, account, initialFolder, acknowledge, drafts, setDrafts, sending, setSending }) {
+    function Inbox({ theme, setTheme, t, account, initialFolder, acknowledge, drafts, setDrafts, sending, setSending }) {
       const [folder, setFolder] = useState(initialFolder);
       const [folders, setFolders] = useState([]);
       const [filter, setFilter] = useState('list.all');
@@ -1180,8 +1407,76 @@ window.__ModuleLoader__.load({
       const rows = useRef(null);
       const job = useRef(null);
       const currentView = useRef(null);
-      const view = JSON.stringify([folder, filter]);
       const key = account.key;
+      const [writing, setWriting] = useState('');
+      const [savedList, setSavedList] = useState(false);
+      const [tip, setTip] = useState('');
+      const [serverSearch, setServerSearch] = useState(null);
+      const [scope, setScope] = useState('all');
+      const [checked, setChecked] = useState([]);
+      const [managing, setManaging] = useState(null);
+      const [undo, setUndo] = useState(null);
+      const [working, setWorking] = useState(false);
+      const [special, setSpecial] = useState({});
+      const [threaded, setThreaded] = useState(false);
+      const [wide, setWide] = useState(null);
+      const layout = useRef(null);
+
+
+      const draftRequest = useRef(0);
+      async function loadDrafts() {
+        const request = ++draftRequest.current;
+        try {
+          const writes = Array.from(draftWrites.values());
+          await Promise.all(writes.map(write => { write.flush(); return write.promise; }));
+          const { drafts: disk } = await api('drafts', { accountKey: key });
+          if (request !== draftRequest.current) return;
+          setDrafts(current => {
+            const next = { ...current };
+            for (const draft of disk) if (!next[draft.id]) next[draft.id] = { ...draft, open: false };
+            return next;
+          });
+        } catch (err) { setError(err.message); }
+      }
+
+      useEffect(() => { loadDrafts(); return () => { draftRequest.current++; }; }, [key]);
+
+      function compose(seed = {}, id = requestId()) {
+        if (sending) return;
+        const draft = { to: '', cc: '', subject: '', body: '', instruction: '', mode: 'new', ...seed, open: true };
+        setDrafts(old => ({ ...old, [id]: draft }));
+        setWriting(id);
+        setSelected(null);
+        setSavedList(false);
+        if (seed.mode === 'forward' && !drafts[id]) writeDraft(key, id, draft, setError);
+      }
+
+      function closeEditor(message) {
+        draftRequest.current++;
+        if (typeof message === 'string') { setTip(message); setUndo(null); }
+        setWriting('');
+        setSelected(null);
+      }
+
+      async function batch(ops) {
+        if (working || sending) return;
+        setWorking(true);
+        setError('');
+        try {
+          const result = await api('batch', { accountKey: key, ...ops });
+          setUndo(result.undo || null);
+          setTip(result.moved ? '已移至 ' + ops.destination : '已更新 ' + ops.uids.length + ' 封邮件');
+          setChecked([]);
+          setManaging(null);
+          if (result.moved) { setSelected(null); await load(); }
+          else for (const row of list.items) if (ops.uids.includes(row.uid)) patch(row, ops.change);
+        } catch (err) {
+          setError(err.message);
+          setManaging(null);
+        } finally { setWorking(false); }
+      }
+
+      const view = JSON.stringify([folder, filter, serverSearch]);
 
       async function load(more = false, reloadFolders = false) {
         job.current?.abort();
@@ -1192,13 +1487,13 @@ window.__ModuleLoader__.load({
         setError('');
         try {
           const data = await api('list', {
-            accountKey: key, folder, unseenOnly: filter === 'unread', flaggedOnly: filter === 'starred',
+            accountKey: key, folder, ...serverSearch, unseenOnly: filter === 'unread', flaggedOnly: filter === 'starred',
             includeFolders: !more && (!folders.length || reloadFolders),
             ...(more ? { beforeUid: list.nextBeforeUid, uidValidity: list.uidValidity } : {}),
           }, controller.signal);
           if (controller.signal.aborted) return;
-          if (!more && folder === 'INBOX' && filter === 'list.all') acknowledge(account, data);
-          if (data.folders) setFolders(data.folders);
+          if (!more && !serverSearch && folder === 'INBOX' && filter === 'list.all') acknowledge(account, data);
+          if (data.folders) { setFolders(data.folders); setSpecial(data.special || {}); }
           if (data.folders === null) setError(t('foldersFailed'));
           const fresh = data.items.map(item => ({ ...item, uidValidity: data.uidValidity }));
           setList(old => {
@@ -1220,7 +1515,8 @@ window.__ModuleLoader__.load({
         currentView.current = view;
         setList(initialList);
         setSelected(null);
-        setQuery('');
+        setChecked([]);
+        setQuery(serverSearch?.query || '');
         load();
         return () => { currentView.current = null; job.current?.abort(); };
       }, [view]);
@@ -1254,15 +1550,17 @@ window.__ModuleLoader__.load({
         }
       }
 
-      const term = query.trim().toLowerCase();
+      const term = serverSearch ? '' : query.trim().toLowerCase();
       const items = list.items.filter(item => {
         if (mailKey(item) !== selected && ((filter === 'unread' && item.seen) || (filter === 'starred' && !item.flagged))) return false;
         return !term || [item.subject, item.from.address, item.from.name, addresses(item.to)].join(' ').toLowerCase().includes(term);
       });
-      const active = list.items.find(item => mailKey(item) === selected);
+      const active = writing && drafts[writing] ? { compose: writing } : list.items.find(item => mailKey(item) === selected);
+      const contacts = [...new Set(list.items.flatMap(row => [row.from.address, ...row.to.map(p => p.address)]).filter(a => a && a !== account.address))];
       const index = items.findIndex(item => mailKey(item) === selected);
       const choose = item => {
         if (sending || !item) return;
+        setWriting('');
         setSelected(mailKey(item));
       };
       const navigate = {
@@ -1278,7 +1576,7 @@ window.__ModuleLoader__.load({
         if (sending || event.altKey || event.metaKey || event.ctrlKey || event.isComposing ||
           /^(INPUT|SELECT|TEXTAREA)$/.test(event.target.tagName)) return;
         if (event.key === '/') searchBox.current?.focus();
-        else if (event.key === 'Escape') setSelected(null);
+        else if (event.key === 'Escape') closeEditor();
         else if (event.key === 'ArrowDown') navigate.next?.();
         else if (event.key === 'ArrowUp') navigate.prev?.();
         else return;
@@ -1288,53 +1586,106 @@ window.__ModuleLoader__.load({
 
       const none = term ? 'noMatch' : filter === 'unread' ? 'noneUnread' : filter === 'starred' ? 'noneStarred' : 'list.empty';
       const folderNames = [...new Set([account.folder, 'INBOX', ...folders, folder])];
-      return h('div', { className: 'layout' + (active ? ' reading' : ''), onKeyDown: keyboard, tabIndex: 0 },
+      const draftRows = Object.entries(drafts).filter(([, d]) => d.updated || d.body || d.attachments?.length)
+        .sort((a,b) => b[1].updated - a[1].updated);
+      const chosen = items.filter(row => checked.includes(row.uid));
+      const renderRow = item => {
+        const id = mailKey(item);
+        return h(MessageRow, {
+          key: id, item, t, active: id === selected, hasDraft: !!drafts[id]?.body, sending,
+          onRead: () => choose(item), pending: pending[id], onFlag: () => flag(item, { flagged: !item.flagged }),
+          onContext: e => { e.preventDefault(); if (!sending) setManaging(checked.includes(item.uid) ? chosen : [item]); },
+          checked: checked.includes(item.uid), onCheck: () => setChecked(old => old.includes(item.uid)
+            ? old.filter(uid => uid !== item.uid) : old.concat(item.uid)),
+        });
+      };
+      useEffect(() => {
+        if (!tip) return;
+        const timer = setTimeout(() => { setTip(''); setUndo(null); }, undo ? 15000 : 4500);
+        return () => clearTimeout(timer);
+      }, [tip, undo]);
+      function resize(width) {
+        setWide(Math.min(layout.current.clientWidth - 370, Math.max(268, width)));
+      }
+      function search() {
+        if (query.trim()) setServerSearch({ scope, query: query.trim() });
+      }
+      return h('div', { className: 'layout' + (active ? ' reading' : ''), ref: layout,
+        style: wide ? { '--list-width': wide + 'px' } : undefined, onKeyDown: keyboard, tabIndex: 0 },
+        managing && h(Manage, { rows: managing, folders: folderNames, special, busy: working, run: batch, close: () => setManaging(null) }),
+        savedList && h(Sheet, { title: '本地草稿 · ' + account.address, close: () => setSavedList(false) },
+          h('small', null, '草稿文字保存在本机，附件重启后需要重新添加。'),
+          !draftRows.length && h('p', null, '还没有草稿'),
+          draftRows.map(([id,d]) => h('button', { type: 'button', key: id, className: 'draft-option', onClick: () => compose(d, id) },
+            h('strong', { className: 'clip' }, d.subject || '无主题'),
+            h('small', { className: 'clip' }, (d.to || '未填收件人') + ' · ' + clock(d.updated, true)),
+            h('span', { className: 'clip muted' }, d.body.slice(0, 100))))),
         h('aside', { className: 'sidebar' },
           h('div', { className: 'filters' },
+            h('div', { className: 'row' },
+              button('写邮件', () => compose(), 'primary fill', 'plus', { disabled: sending }),
+              button('草稿 ' + draftRows.length, () => { loadDrafts(); setSavedList(true); }, 'outline', 'file', { disabled: sending }),
+              h(Picker, { label: '显示设置', trigger: icon('settings'), value: theme,
+                choose: id => {
+                  if (id === 'thread') setThreaded(old => !old);
+                  else { setTheme(id); localStorage.setItem('dmb-theme', id); }
+                }, options: [{ id: 'auto', text: '跟随 DSH' }, { id: 'light', text: '浅色' }, { id: 'dark', text: '深色' },
+                  { id: 'thread', text: threaded ? '展开所有会话' : '按会话分组' }] })),
             h('div', { className: 'row folder' },
               h(Picker, { label: t('settings.folder'), value: folder, disabled: sending, choose: setFolder,
                 trigger: h(React.Fragment, null, icon('inbox', 19), h('span', { className: 'clip' }, folder === 'INBOX' ? t('inbox') : folder)),
                 options: folderNames.map(name => ({ id: name, text: name === 'INBOX' ? t('inbox') : name, icon: icon('inbox') })) }),
               h('div', { className: 'fill' }),
               iconButton(t('list.refresh'), () => load(false, true), busy ? 'spin' : 'sync', { disabled: busy || sending })),
-            h('div', { className: 'search' }, icon('search'),
-              h('input', { type: 'search', ref: searchBox, placeholder: t('search'), 'aria-label': t('search'), value: query,
-                onChange: event => setQuery(event.target.value),
-                onKeyDown: event => {
-                  if (event.key === 'Enter' && !event.isComposing && items[0]) {
-                    choose(items[0]);
-                    event.currentTarget.closest('.layout')?.focus();
-                  }
-                } })),
+            h('div', { className: 'row' },
+              h('div', { className: 'search' }, icon('search'),
+                h('input', { type: 'search', ref: searchBox, placeholder: '搜索 · 回车查整个目录', 'aria-label': t('search'), value: query,
+                  onChange: event => { setQuery(event.target.value); if (!event.target.value) setServerSearch(null); },
+                  onKeyDown: event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) search(); } }))),
+            (query || serverSearch) && h('div', { className: 'row' },
+              h('select', { className: 'scope', 'aria-label': '搜索范围', value: scope, onChange: e => setScope(e.target.value) },
+                ...['all','subject','from','body'].map((id,i) => h('option', { key:id, value:id }, ['全文','主题','发件人','正文'][i]))),
+              button('服务器搜索', search, 'outline fill', null, { disabled: busy || !query.trim() }),
+              iconButton('取消搜索', () => { setQuery(''); setServerSearch(null); }, 'cross')),
             h('div', { className: 'row tabs' }, ['list.all', 'unread', 'starred'].map(name =>
               h('button', { type: 'button', key: name, onClick: () => setFilter(name), disabled: sending,
                 'aria-pressed': filter === name }, t(name),
                 name === 'unread' && list.unseen != null && h('span', { className: 'count' }, list.unseen))))),
           error && notice(error),
           flagError && flagError.id !== selected && notice(flagError.text),
-          h('div', { className: 'scroll items', ref: rows, 'aria-busy': busy },
+          h('div', { className: 'divider', role: 'separator', 'aria-label': '调整列表宽度', tabIndex: 0,
+            onPointerDown: e => e.currentTarget.setPointerCapture(e.pointerId),
+            onPointerMove: e => { if (e.currentTarget.hasPointerCapture(e.pointerId)) resize(e.clientX - layout.current.getBoundingClientRect().left); },
+            onKeyDown: e => { if (['ArrowLeft','ArrowRight'].includes(e.key)) resize(e.currentTarget.parentNode.offsetWidth + (e.key === 'ArrowLeft' ? -20 : 20)); },
+            onDoubleClick: () => setWide(null) }),
+          !!chosen.length && h('div', { className: 'row batchbar' },
+            button('全选', () => setChecked(items.slice(0,200).map(i => i.uid))),
+            button('管理 ' + chosen.length + ' 封', () => setManaging(chosen), 'blue fill', null, { disabled: sending }),
+            iconButton('取消选择', () => setChecked([]), 'cross')),
+          h('div', { className: 'scroll items' + (chosen.length ? ' selecting' : ''), ref: rows, 'aria-busy': busy },
+            busy && !items.length && [1,2,3].map(n => h('div', { key:n, className:'skeleton' })),
             !items.length && h('div', { className: 'center muted', role: 'status' },
               busy ? t('list.loading') : error ? button(t('retry'), () => load(false, true), 'outline') : t(none)),
-            items.map(item => {
-              const id = mailKey(item);
-              return h(MessageRow, {
-                key: id, item, t, active: id === selected, hasDraft: !!drafts[id]?.body, sending,
-                onRead: () => choose(item), pending: pending[id], onFlag: () => flag(item, { flagged: !item.flagged }),
-              });
-            }),
+            threaded ? groupRows(items).map(group => group.length === 1 ? renderRow(group[0])
+              : h('details', { key: mailKey(group[0]) }, h('summary', { className:'clip' }, group.length + ' 封 · ' + group[0].subject), group.map(renderRow)))
+              : items.map(renderRow),
             list.nextBeforeUid && h('div', { className: 'center', style: { padding: 12 } },
               button(t(busy ? 'loading' : 'more'), () => load(true), 'blue', busy ? 'spin' : 'next', { disabled: busy || sending }))),
           h('div', { className: 'spread foot' },
             h('span', null, fmt(t('list.total'), { exists: list.exists })),
             list.synced && h('span', null, fmt(t('synced'), { at: clock(list.synced) })))),
+        tip && h('div', { className: 'row toast', role:'status' }, h('span', { className: 'clip' }, tip),
+          undo && button('撤销', () => batch(undo), 'blue', null, { disabled: working || sending }),
+          iconButton('关闭提示', () => { setTip(''); setUndo(null); }, 'cross')),
         active ? h(Reader, {
-          t, key: selected, item: active, account, drafts, setDrafts, sending, setSending,
-          pending: pending[selected], onPatch: patch, onFlag: flag, navigate, close: () => setSelected(null),
+          t, key: writing || selected, item: active, account, drafts, setDrafts, sending, setSending, contacts, compose, manage: setManaging,
+          pending: pending[selected], onPatch: patch, onFlag: flag, navigate, close: closeEditor,
           flagError: flagError?.id === selected && flagError.text,
         }) : h('main', { className: 'reader' }, empty(t('list.none'), t('tip'), 'read')));
     }
 
     function MailPanel({ t }) {
+      const [theme, setTheme] = useState(() => localStorage.getItem('dmb-theme') || 'auto');
       const [state, setState] = useState(null);
       const [settings, setSettings] = useState(false);
       const [sending, setSending] = useState(false);
@@ -1434,7 +1785,7 @@ window.__ModuleLoader__.load({
       }
       const ready = account?.hasAuthCode && account.address;
       const connect = () => setSettings(true);
-      return h('div', { className: 'dmb' },
+      return h('div', { className: 'dmb theme-' + theme },
         h('header', { className: 'row top' },
           h('span', { className: 'brand' }, icon('mail', 21)),
           h('span', { className: 'brand-title' }, t('title')),
@@ -1455,7 +1806,7 @@ window.__ModuleLoader__.load({
         error ? empty(error, '', 'sync', button(t('retry'), () => setReload(n => n + 1), 'outline'))
           : !state ? empty(t('loading'), '', 'spin')
             : ready ? h(Inbox, {
-              t, key: account.key, account, sending, setSending, acknowledge,
+              t, theme, setTheme, key: account.key, account, sending, setSending, acknowledge,
               initialFolder: alerts[account.key] === 'fresh' ? 'INBOX' : account.folder,
               drafts: drafts[account.key] || {},
               setDrafts: change => setDrafts(all => ({ ...all, [account.key]: change(all[account.key] || {}) })),

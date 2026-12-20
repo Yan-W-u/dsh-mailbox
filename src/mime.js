@@ -358,6 +358,7 @@ function walk({ map, list, body }, depth, state) {
   };
   state.parts.push(part);
   if (isBody) return type === 'text/plain' ? { plain: part.text } : { html: part.text };
+  state.downloads?.set(part, bytes);
   // 等到收集完 HTML 的 cid 引用，再决定是否为图片分配 data URL。
   const ext = /\.(png|jpe?g|gif|webp|bmp|avif)$/i.exec(filename)?.[1];
   const mime = type === 'application/octet-stream' && ext ? 'image/' + ext.toLowerCase() : type;
@@ -431,15 +432,18 @@ function findHeaderEnd(buffer) {
  * 一封完整邮件源码 → 可直接展示的结构。
  * @param {Buffer|string} source - `UID FETCH BODY[]` 拿回来的原文。
  */
-export function parseMessage(source) {
+export function parseMessage(source, { attachmentIndex } = {}) {
   const buffer = Buffer.isBuffer(source) ? source : Buffer.from(String(source), 'utf8');
   const root = readPart(buffer);
   const { map, list, headerText } = root;
   const parts = [];
-  const state = { parts, images: new Map(), count: 0, truncated: false };
+  const downloads = Number.isSafeInteger(attachmentIndex) && attachmentIndex >= 0 ? new Map() : null;
+  const state = { parts, images: new Map(), downloads, count: 0, truncated: false };
   const { plain = '', html = '' } = walk(root, 0, state) || {};
   const body = plain.trim() ? plain.replace(/\r\n/g, '\n').trim() : htmlToText(html);
   const inlineImages = publicPartImages(state.images, html);
+  // 内嵌图片归类完成后再按界面显示的附件顺序取文件。
+  const attachments = parts.filter(part => part.attachment);
   const displayHtml = sanitizeHtmlForDisplay(html);
   const signature = decodeWords(map.signature || map.public_key_info || '');
 
@@ -461,9 +465,8 @@ export function parseMessage(source) {
     parts,
     imageParts: inlineImages,
     html: displayHtml,
-    attachments: parts
-      .filter((part) => part.attachment)
-      .map((part) => ({
+    ...(downloads ? { attachmentBytes: downloads.get(attachments[attachmentIndex]) } : {}),
+    attachments: attachments.map((part) => ({
         filename: part.filename || '(未命名)', type: part.type, size: part.size,
         ...(part.imageData ? { dataUrl: part.imageData, contentId: part.contentId, location: part.headers['content-location'] } : {}),
       })),

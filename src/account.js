@@ -10,7 +10,7 @@ const DEFAULT_AI_MAX_TOKENS = 1600
 const CONFIG_FIELDS = [
   'provider', 'address', 'imapHost', 'imapPort', 'imapSecure',
   'smtpHost', 'smtpPort', 'smtpSecure', 'folder', 'listLimit', 'bodyMaxBytes',
-  'connectTimeoutMs', 'markSeenOnRead', 'quoteOriginal', 'signature', 'reviewNote',
+  'connectTimeoutMs', 'markSeenOnRead', 'allowAgent', 'quoteOriginal', 'signature', 'reviewNote',
   'aiProvider', 'aiModel', 'aiMaxTokens', 'aiTimeoutMs', 'aiTemperature',
 ]
 
@@ -49,6 +49,7 @@ export function resolveAccount(config) {
     bodyMaxBytes: intOf(value.bodyMaxBytes, DEFAULT_BODY_MAX_BYTES, 20000, 2000000),
     connectTimeoutMs: intOf(value.connectTimeoutMs, DEFAULT_TIMEOUT_MS, 3000, 120000),
     markSeenOnRead: boolOf(value.markSeenOnRead, true),
+    allowAgent: value.allowAgent === true,
     quoteOriginal: boolOf(value.quoteOriginal, false),
     signature: String(value.signature ?? ''),
     reviewNote: String(value.reviewNote ?? ''),

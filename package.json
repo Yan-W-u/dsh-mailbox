@@ -1,10 +1,10 @@
 {
   "name": "dsh-mailbox",
-  "version": "1.2.0",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test test/api.test.mjs test/imap.test.mjs test/inline-image.test.mjs test/mime.test.mjs test/protocol.test.mjs test/smtp.test.mjs"
+    "test": "node --test test/attachments.test.mjs test/imap-ops.test.mjs test/tools.test.mjs test/api.test.mjs test/imap.test.mjs test/inline-image.test.mjs test/mime.test.mjs test/protocol.test.mjs test/smtp.test.mjs"
   },
   "description": "Left-sidebar mail panel for DeepSeek Harness: fetch over IMAP, let the model review risk and draft replies, send only when you click.",
   "keywords": [

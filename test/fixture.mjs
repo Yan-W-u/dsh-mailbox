@@ -1,3 +1,6 @@
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { randomUUID } from 'node:crypto'
 import { Readable } from 'node:stream'
 import { createApi } from '../index.js'
 
@@ -69,16 +72,26 @@ export function fixture(overrides = {}) {
     return { seq: uid - 10, uid, flags, header, body, size: body.length }
   })
   test.messages = messages
+  test.draftRoot = join(tmpdir(), 'mail-test-' + randomUUID())
   const services = {
+    draftRoot: test.draftRoot,
     async openMailbox(account, folder) {
       test.connections.push({ account, folder })
       if (account.authCode === 'bad') throw Error('登录失败')
       const selected = { uidNext: test.nextByAddress?.[account.address] ?? test.uidNext, exists: messages.length, uidValidity: '42', recent: 0 }
       const connection = {
         close() { test.closes++ },
-        list: async () => [{ name: 'INBOX' }, { name: '已发送' }],
+        list: async () => [{ name: 'INBOX' }, { name: '已发送' }, { name: '归档' }, { name: '已删除' }],
         fetchHeaders: async (_, limit) => messages.slice(0, limit),
-        searchUids: async ({ unseenOnly, flaggedOnly, beforeUid }) => messages
+        moveUids: async (uids, destination) => {
+          test.move = { uids, destination, folder }
+          return { uids: uids.map(id => id + 100), uidValidity: '42' }
+        },
+        setFlags: async (uids, change) => {
+          for (const uid of uids) flag(uid, 'seen' in change ? '\\Seen' : '\\Flagged', change.seen ?? change.flagged)
+        },
+        searchUids: async ({ unseenOnly, flaggedOnly, beforeUid, query }) => messages
+          .filter(item => !query || item.body.toString().includes(query))
           .filter(item => (!unseenOnly || !item.flags.includes('\\Seen')) &&
             (!flaggedOnly || item.flags.includes('\\Flagged')) && (!beforeUid || item.uid < beforeUid))
           .map(item => item.uid).reverse(),

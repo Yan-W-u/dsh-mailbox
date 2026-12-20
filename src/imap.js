@@ -126,6 +126,48 @@ function checkedUid(value) {
   return Number(value)
 }
 
+function uidSet(uids) {
+  if (!Array.isArray(uids) || !uids.length) throw new ImapError('请至少选择一封邮件')
+  return [...new Set(Array.from(uids, checkedUid))]
+}
+
+// MOVE 的 COPYUID 可以出现在未标记的 OK 行。仅在来源和目标一一对应时提供撤销。
+function copyMapping(result, requested) {
+  const missing = { uids: [], uidValidity: null }
+  const codes = [...result.lines, result.done]
+    .map(line => /^(?:\* OK )?\[COPYUID (\d+) ([\d,:]+) ([\d,:]+)\]/i.exec(line))
+    .filter(Boolean)
+  if (codes.length !== 1) return missing
+  function expand(sequence) {
+    const ids = new Set()
+    for (const range of sequence.split(',')) {
+      const parts = range.split(':')
+      if (parts.length > 2) return []
+      const [first, last = first] = parts.map(checkedUid)
+      const step = first > last ? -1 : 1
+      if (Math.abs(last - first) + 1 > requested.length - ids.size) return []
+      for (let id = first; ; id += step) {
+        if (ids.has(id)) return []
+        ids.add(id)
+        if (id === last) break
+      }
+    }
+    return [...ids]
+  }
+  try {
+    const [, validity, sources, targets] = codes[0]
+    const from = expand(sources)
+    const to = expand(targets)
+    if (from.length !== requested.length || to.length !== requested.length) return missing
+    const map = new Map(from.map((uid, i) => [uid, to[i]]))
+    if (!requested.every(uid => map.has(uid))) return missing
+    return { uids: requested.map(uid => map.get(uid)), uidValidity: String(checkedUid(validity)) }
+  } catch {
+    // 此时 MOVE 已成功，不能因服务器返回的映射格式错误而提示重试。
+    return missing
+  }
+}
+
 // IMAP4rev1 目录使用 modified UTF-7。界面和插件配置始终使用可读的 Unicode。
 function encodeMailbox(name) {
   return checkLine(name).replace(/&|[^\x20-\x7e]+/g, (part) => {
@@ -245,7 +287,7 @@ export class ImapConnection {
       if (head.startsWith('+')) {
         if (!continuation) {
           this.close()
-          throw new ImapError('服务器请求了意外的认证步骤')
+          throw new ImapError('服务器请求了意外的续行数据')
         }
         this.socket.write(`${continuation}\r\n`)
         continuation = null
@@ -312,7 +354,7 @@ export class ImapConnection {
   }
 
   /** IMAP ID 扩展；163 必需，QQ 建议带上。 */
-  async identify(info = { name: 'dsh-mailbox', version: '1.1.0', vendor: 'dsh' }) {
+  async identify(info = { name: 'dsh-mailbox', version: '2.0.0', vendor: 'dsh' }) {
     const pairs = Object.entries(info)
       .map(([key, value]) => `${quoted(key)} ${quoted(value)}`)
       .join(' ')
@@ -387,15 +429,27 @@ export class ImapConnection {
   }
 
   /** 先在服务器筛选，再按稳定的 UID 游标取一页，避免新邮件挤动序号。 */
-  async searchUids({ unseenOnly, flaggedOnly, beforeUid } = {}) {
+  async searchUids({ unseenOnly, flaggedOnly, beforeUid, query = '', scope = 'all' } = {}) {
+    const fields = { all: 'TEXT', subject: 'SUBJECT', from: 'FROM', body: 'BODY' }
+    if (typeof scope !== 'string' || !Object.hasOwn(fields, scope)) throw new ImapError('搜索范围无效')
+    if (typeof query !== 'string') throw new ImapError('搜索词必须是文本')
+    const keyword = checkLine(query).trim()
     const before = beforeUid == null || beforeUid === 0 ? 0 : checkedUid(beforeUid)
     if (before === 1) return []
     const criteria = []
     if (unseenOnly) criteria.push('UNSEEN')
     if (flaggedOnly) criteria.push('FLAGGED')
     if (before) criteria.push('UID', `1:${before - 1}`)
-    if (!criteria.length) criteria.push('ALL')
-    const result = await this.command('UID', 'SEARCH', ...criteria)
+    let result
+    if (keyword && /[^\x20-\x7e]/.test(keyword)) {
+      // 同步字面量要按 UTF-8 字节计数，等服务器发出 + 后才能发送搜索词。
+      const literal = '{' + Buffer.byteLength(keyword, 'utf8') + '}'
+      result = await this.#execute(['UID', 'SEARCH', 'CHARSET', 'UTF-8', ...criteria, fields[scope], literal], keyword)
+    } else {
+      if (keyword) criteria.push(fields[scope], quoted(keyword))
+      if (!criteria.length) criteria.push('ALL')
+      result = await this.command('UID', 'SEARCH', ...criteria)
+    }
     const uids = new Set()
     for (const line of result.lines) {
       if (!/^\*\s+SEARCH(?:\s|$)/i.test(line)) continue
@@ -467,15 +521,36 @@ export class ImapConnection {
     return true
   }
 
-  async markSeen(uid, seen = true) {
-    const op = seen ? '+' : '-'
-    await this.command('UID', 'STORE', String(checkedUid(uid)), `${op}FLAGS`, '(\\Seen)')
+  async moveUids(uids, destination) {
+    const ids = uidSet(uids)
+    if (typeof destination !== 'string' || !destination.trim()) throw new ImapError('请指定目标目录')
+    const folder = quoted(encodeMailbox(destination))
+    if (!this.capabilities) await this.capability()
+    if (!/(?:^|\s)(?:MOVE|IMAP4rev2)(?:\s|$)/i.test(this.capabilities)) {
+      throw new ImapError('邮箱服务器不支持 MOVE，未移动任何邮件')
+    }
+    const result = await this.command('UID', 'MOVE', ids.join(','), folder)
+    return copyMapping(result, ids)
+  }
+
+  async setFlags(uids, change) {
+    const ids = uidSet(uids)
+    const keys = Object.keys(change || {})
+    const [key] = keys
+    if (keys.length !== 1 || !['seen', 'flagged'].includes(key) || typeof change[key] !== 'boolean') {
+      throw new ImapError('每次仅支持修改一个已读或星标状态')
+    }
+    await this.command('UID', 'STORE', ids.join(','), change[key] ? '+FLAGS' : '-FLAGS',
+      key === 'seen' ? '(\\Seen)' : '(\\Flagged)')
     return true
   }
 
+  async markSeen(uid, seen = true) {
+    return this.setFlags([uid], { seen })
+  }
+
   async markFlagged(uid, flagged = true) {
-    await this.command('UID', 'STORE', String(checkedUid(uid)), flagged ? '+FLAGS' : '-FLAGS', '(\\Flagged)')
-    return true
+    return this.setFlags([uid], { flagged })
   }
 
   async logout() {

@@ -20,8 +20,10 @@
 
 import { createHash, randomUUID } from 'node:crypto'
 import { openMailbox } from './src/imap.js'
-import { sendMessage, probe } from './src/smtp.js'
+import { sendMessage, probe, validateAttachments } from './src/smtp.js'
 import { parseMessage } from './src/mime.js'
+import { registerMailTools } from './src/tools.js'
+import { draftStore } from './src/drafts.js'
 import { PROVIDERS } from './src/providers.js'
 import { credential, withCredential, clearCredential, configure, resolveAccount, serverKey, folderOf } from './src/account.js'
 import { analyze, configuredRoute } from './src/ai.js'
@@ -30,12 +32,12 @@ export const name = 'dsh-mailbox'
 export const inject = ['webServer', 'llm', 'credentials']
 const ROUTE = '/plugins/dsh-mailbox/api'
 
-async function readBody(req) {
+async function readBody(req, limit) {
   const chunks = []
   let length = 0
   for await (const chunk of req) {
     length += Buffer.byteLength(chunk)
-    if (length > 1024 * 1024) throw new Error('请求体过大')
+    if (length > limit) throw new Error('请求体过大')
     chunks.push(Buffer.from(chunk))
   }
   const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')
@@ -101,6 +103,7 @@ function summarize(entry, folder) {
     timestamp: parsed && parsed.date ? Date.parse(parsed.date) || 0 : 0,
     size: entry.size || 0,
     messageId: parsed ? parsed.messageId : '',
+    inReplyTo: parsed?.inReplyTo || '', references: parsed?.references || '',
   }
 }
 
@@ -113,13 +116,14 @@ async function listMessages(account, body, connection, selected, folder) {
   const beforeUid = body.beforeUid == null ? null : uidOf(body.beforeUid)
   const unseenOnly = body.unseenOnly === true
   const flaggedOnly = body.flaggedOnly === true
+  const query = typeof body.query === 'string' ? body.query.trim() : ''
   let entries = []
   let unseen = null
   let more = false
   if (selected.exists) {
-    if (unseenOnly || flaggedOnly || beforeUid) {
-      const uids = await connection.searchUids({ unseenOnly, flaggedOnly, beforeUid })
-      if (unseenOnly && !flaggedOnly && !beforeUid) unseen = uids.length
+    if (query || unseenOnly || flaggedOnly || beforeUid) {
+      const uids = await connection.searchUids({ unseenOnly, flaggedOnly, beforeUid, query, scope: body.scope })
+      if (!query && unseenOnly && !flaggedOnly && !beforeUid) unseen = uids.length
       more = uids.length > limit
       if (uids.length) entries = await connection.fetchUidHeaders(uids.slice(-limit))
     } else {
@@ -128,16 +132,22 @@ async function listMessages(account, body, connection, selected, folder) {
     }
     if (unseen == null && !beforeUid) {
       // SEARCH 不可用时仍允许查看最近邮件，未知数量不可冒充全目录未读数。
-      if (!more && !flaggedOnly && !unseenOnly) unseen = entries.filter(e => !hasFlag(e, 'Seen')).length
+      if (!query && !more && !flaggedOnly && !unseenOnly) unseen = entries.filter(e => !hasFlag(e, 'Seen')).length
       else unseen = await connection.searchUids({ unseenOnly: true }).then(ids => ids.length, () => null)
     }
   } else unseen = 0
   const items = entries.filter(e => e.uid > 0 && e.header).map(e => summarize(e, folder))
     .sort((a, b) => b.uid - a.uid)
-  const folders = body.includeFolders
-    ? await connection.list().then(list => list.map(item => item.name), () => null) : undefined
+  const directories = body.includeFolders ? await connection.list().catch(() => null) : undefined
+  const folders = directories ? directories.map(item => item.name) : directories
+  const special = {}
+  for (const item of directories || []) {
+    for (const flag of item.flags || []) {
+      if (/^\\(?:Trash|Archive)$/i.test(flag)) special[flag.slice(1).toLowerCase()] = item.name
+    }
+  }
   return {
-    folder, folders, exists: selected.exists, recent: selected.recent, unseen,
+    folder, folders, special, exists: selected.exists, recent: selected.recent, unseen,
     uidNext: selected.uidNext, uidValidity: selected.uidValidity, items, nextBeforeUid: more ? items.at(-1)?.uid ?? null : null,
   }
 }
@@ -215,7 +225,7 @@ function reply(account, body) {
   const subject = body.subject?.trim() || 'Re: (无主题)'
   return {
     from: account.address, to: body.to?.trim() || '', cc: body.cc?.trim() || '',
-    subject, text: body.body,
+    subject, text: body.body, attachments: validateAttachments(body.attachments || []),
     inReplyTo: body.inReplyTo || '', references: body.references || '',
   }
 }
@@ -227,7 +237,7 @@ export function createApi(ctx, config, services = { openMailbox, sendMessage, pr
   const settingsGate = makeGate()
   const sessions = new WeakMap()
   function session(account) {
-    if (!sessions.has(account)) sessions.set(account, { gate: makeGate(), cached: null })
+    if (!sessions.has(account)) sessions.set(account, { gate: makeGate(), drafts: makeGate(), cached: null })
     return sessions.get(account)
   }
   const deliver = makeDeliveryQueue()
@@ -286,6 +296,15 @@ export function createApi(ctx, config, services = { openMailbox, sendMessage, pr
         return { ...result, accountId: account.id || 'primary' }
       }))
     }
+    if (res.agent && !account.allowAgent) throw new Error('未授权对话访问')
+    if (['drafts', 'saveDraft', 'deleteDraft'].includes(action)) {
+      return state.drafts(async () => {
+        checkAccount(body, account)
+        if (res.agent && !account.allowAgent) throw new Error('未授权对话访问')
+        await withCredential(ctx, account)
+        return draftStore(ctx, serverKey(account), services.draftRoot)(action, body)
+      })
+    }
     if (action === 'arrival') {
       return gate(async () => {
         checkAccount(body, account)
@@ -299,7 +318,8 @@ export function createApi(ctx, config, services = { openMailbox, sendMessage, pr
     }
     checkAccount(body, account)
     const folder = folderOf(body.folder, account.folder)
-    const uid = ['folders', 'list'].includes(action) ? null : uidOf(body.uid)
+    const standalone = action === 'send' && ['new', 'forward'].includes(body.mode)
+    const uid = standalone || ['folders', 'list', 'batch'].includes(action) ? null : uidOf(body.uid)
     if (action === 'send') {
       const mail = reply(account, body)
       const target = await withCredential(ctx, { ...account })
@@ -307,6 +327,7 @@ export function createApi(ctx, config, services = { openMailbox, sendMessage, pr
       return deliver(body.requestId, [serverKey(target), folder, body.uidValidity, uid, mail], async () => {
         const result = await services.sendMessage(target, mail, { timeoutMs: target.connectTimeoutMs })
         runtime.lastSendAt = Date.now()
+        if (standalone) return { sent: true, marked: true, mode: result.mode, accepted: result.accepted }
         // SMTP 已接受后，IMAP 标记失败也不能要求用户重发。
         const store = gate(() => inFolder(target, folder, body, async connection => {
           await connection.command('UID', 'STORE', String(uid), '+FLAGS', '(\\Seen \\Answered)')
@@ -325,11 +346,43 @@ export function createApi(ctx, config, services = { openMailbox, sendMessage, pr
       if (res.destroyed) throw new Error('请求已取消')
       checkAccount(body, account)
       const target = await withCredential(ctx, account)
+      if (res.agent && !account.allowAgent) throw new Error('未授权对话访问')
       const ai = action === 'review' || action === 'draft'
       const cached = state.cached
       if (ai && cached && cached.uid === uid && cached.folder === folder &&
           String(body.uidValidity ?? '') === String(cached.uidValidity ?? '')) return cached
       return inFolder(target, folder, body, async (connection, selected) => {
+        if (action === 'batch') {
+          if (!Array.isArray(body.uids) || !body.uids.length || body.uids.length > 200) throw Error('每次可操作 1 至 200 封邮件')
+          if (!selected.uidValidity || !body.uidValidity) throw Error('缺少目录标识，请先刷新')
+          const ids = [...new Set(body.uids.map(uidOf))]
+          if (body.destination !== undefined) {
+            const destination = folderOf(body.destination, '')
+            if (!destination || destination === folder) throw Error('请选择其他目录')
+            const mapping = await connection.moveUids(ids, destination)
+            state.cached = null
+            const undo = mapping.uids.length === ids.length && mapping.uidValidity
+              ? { folder: destination, destination: folder, uids: mapping.uids, uidValidity: mapping.uidValidity } : null
+            return { moved: true, undo }
+          }
+          if (!body.change || typeof body.change !== 'object') throw Error('请选择标记操作')
+          await connection.setFlags(ids, body.change)
+          return { updated: true }
+        }
+        if (action === 'attachment') {
+          const index = body.index
+          if (!Number.isInteger(index) || index < 0 || index >= 512) throw new Error('附件序号无效')
+          const max = 15 * 1024 * 1024
+          const entry = await connection.fetchUidFull(uid, max)
+          if (entry?.uid !== uid || !entry.body || (entry.size ? entry.size !== entry.body.length : entry.body.length >= max)) {
+            throw new Error('邮件不完整或超过 15 MiB，请前往网页版下载')
+          }
+          const parsed = parseMessage(entry.body, { attachmentIndex: index })
+          if (!parsed.attachmentBytes || parsed.bodyTruncated || parsed.attachments[index]?.filename !== body.filename) {
+            throw new Error('无法核对附件，请重新打开完整邮件')
+          }
+          return { filename: body.filename, base64: parsed.attachmentBytes.toString('base64') }
+        }
         if (action === 'folders') {
           return { folders: (await connection.list()).map(item => item.name) }
         }
@@ -347,7 +400,7 @@ export function createApi(ctx, config, services = { openMailbox, sendMessage, pr
         }
         const expand = action === 'read' && body.expandImages === true
         const options = expand ? { ...target, bodyMaxBytes: 12 * 1024 * 1024 } : target
-        const result = await readMessage(options, connection, selected, folder, uid, () => !expand && !ai && !res.destroyed)
+        const result = await readMessage(options, connection, selected, folder, uid, () => !expand && !ai && !body.peek && !res.agent && !res.destroyed)
         state.cached = result.context
         return ai ? result.context : { mail: result.mail }
       })
@@ -366,8 +419,8 @@ export function createApi(ctx, config, services = { openMailbox, sendMessage, pr
     return result
   }
 
-  const actions = new Set(['arrival', 'state', 'account', 'test', 'clear', 'list', 'read', 'folders', 'flag', 'review', 'draft', 'send'])
-  return async (req, res) => {
+  const actions = new Set(['drafts', 'saveDraft', 'deleteDraft', 'attachment', 'batch', 'arrival', 'state', 'account', 'test', 'clear', 'list', 'read', 'folders', 'flag', 'review', 'draft', 'send'])
+  const handler = async (req, res) => {
     const fail = (status, error) => sendJson(res, status, { ok: false, error })
     if (!originAllowed(req)) return fail(403, '跨源请求被拒绝')
     const action = String(req.url).split('?')[0].slice(ROUTE.length + 1)
@@ -377,9 +430,9 @@ export function createApi(ctx, config, services = { openMailbox, sendMessage, pr
     if (req.method === 'POST') {
       if (!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] || '')) return fail(415, '需要 JSON 请求')
       try {
-        body = await readBody(req)
+        body = await readBody(req, (action === 'send' ? 16 : 1) * 1024 * 1024)
       } catch {
-        return fail(400, '请求格式错误或超过 1 MB')
+        return fail(400, '请求格式错误或超过大小限制')
       }
     }
     runtime.calls++
@@ -391,9 +444,17 @@ export function createApi(ctx, config, services = { openMailbox, sendMessage, pr
       sendJson(res, 200, { ok: false, error: message, deliveryUnknown: !!error?.deliveryUnknown })
     }
   }
+  handler.invoke = (action, body) => {
+    if (!['state', 'list', 'read', 'saveDraft'].includes(action)) throw Error('禁止该操作')
+    return dispatch(action, body, { agent: true })
+  }
+  return handler
 }
 
 export function apply(ctx, config) {
   const handler = createApi(ctx, config)
+  if (config?.allowAgent === true || config?.mailboxes?.some(item => item.allowAgent === true)) {
+    ctx.inject(['tools'], scope => registerMailTools(scope, handler.invoke))
+  }
   ctx.effect(() => ctx.webServer.register({ kind: 'prefix', path: ROUTE, handler }), 'dsh-mailbox: api routes')
 }

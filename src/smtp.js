@@ -33,7 +33,59 @@ export function validateAddress(address) {
   return value
 }
 
-function prepareMail(account, mail) {
+const MAX_ATTACHMENTS = 20
+const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
+
+/** 仅接收用户上传的字节，不接受本地路径、外部 URL 或自定义 MIME 头。 */
+export function validateAttachments(attachments = []) {
+  if (!Array.isArray(attachments) || attachments.length > MAX_ATTACHMENTS) {
+    throw new SmtpError('附件必须为数组，最多 20 个')
+  }
+  let remaining = MAX_ATTACHMENT_BYTES
+  const clean = []
+  for (const file of attachments) {
+    const filename = checkHeader(file?.filename).trim()
+    if (!filename || /[\\/:]|[. ]$|[\u202a-\u202e\u2066-\u2069]/u.test(filename) ||
+        Buffer.byteLength(filename) > 255 || Buffer.from(filename).toString() !== filename) {
+      throw new SmtpError('附件文件名无效，请移除路径或缩短文件名')
+    }
+    const type = file.type === undefined || file.type === '' ? 'application/octet-stream' : checkHeader(file.type).toLowerCase()
+    if (!/^[a-z0-9][a-z0-9!#$&^_.+-]{0,126}\/[a-z0-9][a-z0-9!#$&^_.+-]{0,126}$/.test(type) ||
+        type.startsWith('multipart/')) throw new SmtpError('附件 MIME 类型无效')
+    const { base64 } = file
+    if (typeof base64 !== 'string' || base64.length % 4) throw new SmtpError('附件内容必须为标准 Base64')
+    if (base64.length > Math.ceil(remaining / 3) * 4) throw new SmtpError('附件合计不能超过 10 MiB')
+    const bytes = Buffer.from(base64, 'base64')
+    if (bytes.toString('base64') !== base64) throw new SmtpError('附件内容必须为标准 Base64')
+    remaining -= bytes.length
+    if (remaining < 0) throw new SmtpError('附件合计不能超过 10 MiB')
+    clean.push({ filename, type, base64 })
+  }
+  return clean
+}
+
+function foldBase64(value) {
+  return (value.match(/.{1,76}/g) || []).join('\r\n')
+}
+
+function mixedBody(boundary, encoded, attachments) {
+  const lines = [
+    '--' + boundary, 'Content-Type: text/plain; charset=utf-8',
+    'Content-Transfer-Encoding: base64', '', encoded,
+  ]
+  for (const { filename, type, base64 } of attachments) {
+    // RFC 2231 文件名与兼容旧客户端的纯 ASCII 回退名。
+    const fallback = filename.replace(/[^\x20-\x7e]|"/gu, '_')
+    const name = encodeURIComponent(filename).replace(/['()*!]/g, ch => '%' + ch.charCodeAt(0).toString(16))
+    lines.push('--' + boundary, 'Content-Type: ' + type,
+      'Content-Disposition: attachment;', ' filename="' + fallback + '";',
+      " filename*=utf-8''" + name, 'Content-Transfer-Encoding: base64', '', foldBase64(base64))
+  }
+  lines.push('--' + boundary + '--')
+  return lines.join('\r\n')
+}
+
+export function prepareMail(account, mail) {
   const seen = new Set()
   function recipients(value) {
     const parts = (Array.isArray(value) ? value : [value ?? ''])
@@ -50,6 +102,8 @@ function prepareMail(account, mail) {
   const cc = recipients(mail.cc)
   if (!to.length) throw new SmtpError('没有收件人')
   if (typeof mail.text !== 'string' || !mail.text.trim()) throw new SmtpError('邮件正文为空')
+  const attachments = validateAttachments(mail.attachments)
+  const boundary = attachments.length ? 'dsh-' + randomUUID() : ''
   const subject = encodeHeaderWord(checkHeader(mail.subject ?? ''), { fold: true })
   const parent = checkHeader(mail.inReplyTo ?? '').trim()
   const refs = checkHeader(mail.references ?? '').split(/ +/).filter(Boolean)
@@ -62,8 +116,8 @@ function prepareMail(account, mail) {
     `Date: ${new Date().toUTCString()}`,
     `Message-ID: <${randomUUID()}@dsh.local>`,
     'MIME-Version: 1.0',
-    'Content-Type: text/plain; charset=utf-8',
-    'Content-Transfer-Encoding: base64',
+    boundary ? 'Content-Type: multipart/mixed; boundary="' + boundary + '"' : 'Content-Type: text/plain; charset=utf-8',
+    !boundary && 'Content-Transfer-Encoding: base64',
     'X-Mailer: DSH Mailbox Plugin',
     parent && `In-Reply-To: ${parent}`,
     refs.length && `References: ${refs.join('\r\n ')}`,
@@ -75,8 +129,9 @@ function prepareMail(account, mail) {
   const head = headers.filter(Boolean).join('\r\n')
   if (head.split('\r\n').some((line) => Buffer.byteLength(line) > 998)) throw new SmtpError('邮件头过长，请缩短主题或引用内容')
   const body = mail.text.replace(/\r\n?|\n/g, '\r\n')
-  const encoded = Buffer.from(body, 'utf8').toString('base64').match(/.{1,76}/g).join('\r\n')
-  return { from, accepted: [...to, ...cc], payload: `${head}\r\n\r\n${encoded}\r\n.\r\n` }
+  const encoded = foldBase64(Buffer.from(body, 'utf8').toString('base64'))
+  const content = boundary ? mixedBody(boundary, encoded, attachments) : encoded
+  return { from, accepted: [...to, ...cc], payload: `${head}\r\n\r\n${content}\r\n.\r\n` }
 }
 
 /** 一个连接一次只等待一个回复。所有错误均不带命令参数、授权码或服务器回显。 */
